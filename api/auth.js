@@ -103,6 +103,11 @@ async function password(req, res, body) {
 }
 
 export default handle(async (req, res) => {
+  if (req.method === 'GET' && String(req.query?.health ?? new URL(req.url, 'http://x').searchParams.get('health')) === '1') {
+    const t0 = Date.now();
+    await sql('SELECT 1'); // also creates the tables on first use
+    return send(res, 200, { ok: true, database: 'ok', ms: Date.now() - t0 });
+  }
   if (req.method === 'GET') {
     const u = await requireUser(req);
     await sql('UPDATE users SET last_seen_at = now() WHERE id = $1', [u.id]);
