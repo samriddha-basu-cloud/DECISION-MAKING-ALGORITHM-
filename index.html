@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision Making Algorithms — m-polar fuzzy ELECTRE-I, TOPSIS, PROMETHEE</title>
+  <meta name="description" content="Rank alternatives with m-polar fuzzy ELECTRE-I, TOPSIS and PROMETHEE. Runs entirely in your browser.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="14" width="5" height="15" rx="1"/><rect x="10" y="6" width="5" height="23" rx="1"/><rect x="17" y="10" width="5" height="19" rx="1"/><rect x="24" y="18" width="5" height="11" rx="1"/></svg>
+      <div>
+        <h1>Decision Making Algorithms</h1>
+        <p class="tagline">m-polar fuzzy multi-criteria ranking</p>
+      </div>
+    </div>
+    <nav class="methods" role="tablist" aria-label="Method">
+      <button role="tab" data-method="electre1" id="tab-electre1">ELECTRE-I</button>
+      <button role="tab" data-method="topsis" id="tab-topsis">TOPSIS</button>
+      <button role="tab" data-method="promethee" id="tab-promethee">PROMETHEE</button>
+    </nav>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <div class="top">
+    <aside class="setup" aria-label="Problem setup">
+      <h2 id="method-title">m-polar fuzzy ELECTRE-I</h2>
+      <p class="method-blurb" id="method-blurb"></p>
+
+      <div class="sizes">
+        <label class="num"><span>Alternatives</span><input type="number" id="in-alternatives" min="2" max="60" inputmode="numeric"></label>
+        <label class="num"><span>Criteria</span><input type="number" id="in-criteria" min="1" max="40" inputmode="numeric"></label>
+        <label class="num"><span>Sub-groups (m)</span><input type="number" id="in-subgroups" min="1" max="20" inputmode="numeric"></label>
+        <label class="num" id="dm-field"><span>Decision makers</span><input type="number" id="in-dms" min="1" max="20" inputmode="numeric"></label>
+      </div>
+
+      <label class="field">
+        <span id="weights-label">Weights</span>
+        <textarea id="in-weights" rows="2" spellcheck="false" placeholder="0.25, 0.25, 0.25, 0.25"></textarea>
+        <small id="weights-hint" class="hint"></small>
+      </label>
+
+      <div id="pf-block" class="field" hidden>
+        <span>Preference function</span>
+        <div class="pf-row">
+          <select id="pf-select" aria-label="Insert a preference function"></select>
+          <label class="check"><input type="checkbox" id="pf-single"> Same for all criteria</label>
+        </div>
+        <textarea id="in-pf" rows="3" spellcheck="false" aria-label="Preference functions"></textarea>
+        <small class="hint" id="pf-hint"></small>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="btn-calc">Calculate ranking</button>
+        <button id="btn-example">Load example</button>
+        <button id="btn-reset">Reset</button>
+      </div>
+      <p class="error" id="error" role="alert" aria-live="assertive"></p>
+    </aside>
+
+    <section class="matrix" aria-label="Decision matrix">
+      <div class="matrix-head">
+        <div class="dm-switch" id="dm-switch">
+          <button id="btn-prev" aria-label="Previous decision maker">‹</button>
+          <span id="dm-label">Decision maker 1 of 1</span>
+          <button id="btn-next" aria-label="Next decision maker">›</button>
+        </div>
+        <h3 id="matrix-title" class="matrix-title">Decision matrix</h3>
+        <div class="matrix-tools">
+          <button id="btn-copy" class="ghost">Copy table</button>
+          <button id="btn-share" class="ghost">Copy share link</button>
+        </div>
+      </div>
+      <p class="hint matrix-hint">Each cell takes <span id="cell-rule">m comma-separated values in [0, 1]</span>. Paste a block from Excel or Google Sheets into any cell to fill the grid from there. Click a header to rename it.</p>
+      <div class="grid-wrap" id="grid-wrap">
+        <table class="grid" id="grid"></table>
+      </div>
+    </section>
+    </div>
+
+    <section class="results" id="results" aria-label="Results" hidden>
+      <div class="results-head">
+        <h2>Ranking</h2>
+        <p class="hint" id="score-note"></p>
+        <div class="matrix-tools">
+          <button class="ghost" id="btn-copy-rank">Copy ranking</button>
+        </div>
+      </div>
+      <div class="results-body">
+        <ol class="ladder" id="ladder"></ol>
+        <figure class="graph" id="graph-figure" hidden>
+          <div id="graph"></div>
+          <figcaption>Outranking graph. An arrow from A to B means A outranks B. Node numbers are ranks.</figcaption>
+        </figure>
+      </div>
+      <details class="steps" id="steps">
+        <summary>Show calculation steps</summary>
+        <div class="steps-tools"><button class="ghost" id="btn-download-steps">Download steps (HTML)</button></div>
+        <div id="steps-body"></div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Runs entirely in your browser; your data never leaves this page. Work is saved automatically on this device.</p>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

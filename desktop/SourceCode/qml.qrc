@@ -1,0 +1,26 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/main.qml</file>
+        <file>qml/SidePanel.qml</file>
+        <file>qml/SidePanelItem.qml</file>
+        <file>icon/menuWhite.svg</file>
+        <file>qml/CToaster.qml</file>
+        <file>qml/Promethee.qml</file>
+        <file>qml/MLabel.qml</file>
+        <file>qml/MSpinLabel.qml</file>
+        <file>qml/MSpinBox.qml</file>
+        <file>qml/Line.qml</file>
+        <file>qml/MComboBox.qml</file>
+        <file>qml/MCheckBox.qml</file>
+        <file>qml/Table.qml</file>
+        <file>qml/MButton.qml</file>
+        <file>qml/HtmlView.qml</file>
+        <file>qml/Electre1.qml</file>
+        <file>qml/Topsis.qml</file>
+        <file>qml/ChartViewPopup.qml</file>
+        <file>icon/copyAll.svg</file>
+        <file>icon/maximize.svg</file>
+        <file>icon/minimize.svg</file>
+        <file>qml/ImageButton.qml</file>
+    </qresource>
+</RCC>
