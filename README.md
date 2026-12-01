@@ -24,6 +24,7 @@ Web version of the **DMA** desktop application: **M-polar fuzzy ELECTRE-1**, **M
 - Edit profile, change password; passwords stored with scrypt; brute-force protection (rate limits)
 
 **Admin (`/admin`)**
+- Sessions & attendance (first tab): start and end a named session. While it runs, everyone who signs in or has the app open is marked present (users see a "live" chip), and everything they do is tagged with the session. Live attendance table (refreshes every 10 s), session activity, past sessions, and attendance CSV export (session name, name, email, institute, time in IST, last active, how they joined, actions, calculations, methods)
 - Overview: users, active users, calculations, success rate, app errors, institutes; daily calculations, active users and sign-ups; method usage; top institutes; usage by hour; typical problem sizes; most active users; latest activity
 - Users: search, filter, sort, CSV export; per-user profile, usage and activity; edit details, reset password (temporary password), disable/enable, delete
 - Activity: filter by event, method, outcome, user, date and text; open any run to see its inputs (tables included), result or error; download a run as a problem file; CSV export with or without inputs

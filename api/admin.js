@@ -1,14 +1,16 @@
 // Admin API (all actions except "login" need an admin Bearer token)
-// POST { action: 'login' | 'setStatus' | 'resetPassword' | 'deleteUser' | 'updateUser' | 'deleteEvent' }
-// GET  ?action=overview | users | user | events | event | export
+// POST { action: 'login' | 'setStatus' | 'resetPassword' | 'deleteUser' | 'updateUser' | 'deleteEvent'
+//        | 'startSession' | 'endSession' | 'renameSession' | 'deleteSession' }
+// GET  ?action=overview | users | user | events | event | export | sessions | session
 import { handle, readJson, send, HttpError, clientIp, query } from '../lib/http.js';
 import { sql, rateLimited, recordAttempt, clearAttempts } from '../lib/db.js';
 import { verifyAdminPassword, signToken, hashPassword, temporaryPassword } from '../lib/security.js';
 import { requireAdmin, ADMIN_TTL } from '../lib/users.js';
+import { liveSession, forgetLiveSession } from '../lib/sessions.js';
 import { checkName, checkInstitute, checkEmail, clean, normalizeEmail } from '../js/shared/validate.js';
 
 const int = (v, d, lo, hi) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
-const TEXT_KEYS = new Set(['name', 'email', 'institute', 'summary', 'ip', 'signup_ip', 'signup_ua', 'ua', 'type', 'method', 'status', 'session_id', 'favourite_method']);
+const TEXT_KEYS = new Set(['name', 'email', 'institute', 'summary', 'ip', 'signup_ip', 'signup_ua', 'ua', 'type', 'method', 'status', 'session_id', 'favourite_method', 'via', 'methods']);
 // Postgres returns bigint/numeric as strings; convert counts back to numbers.
 const num = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' && !TEXT_KEYS.has(k) && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v]));
 
@@ -108,6 +110,7 @@ function eventFilter(q) {
   if (q.type) add('e.type = ?', String(q.type));
   if (q.method) add('e.method = ?', String(q.method));
   if (q.user) add('e.user_id = ?', int(q.user, 0, 0, Number.MAX_SAFE_INTEGER));
+  if (q.session) add('e.class_session_id = ?', int(q.session, 0, 0, Number.MAX_SAFE_INTEGER));
   if (q.ok === 'true' || q.ok === 'false') add('e.ok = ?', q.ok === 'true');
   if (q.from && !Number.isNaN(Date.parse(q.from))) add('e.created_at >= ?', new Date(q.from).toISOString());
   if (q.to && !Number.isNaN(Date.parse(q.to))) add('e.created_at < ?', new Date(Date.parse(q.to) + 86400e3).toISOString());
@@ -138,6 +141,47 @@ async function event(q) {
   return { event: num(rows[0]) };
 }
 
+/* ---------------- class sessions & attendance */
+const sessionName = (v) => {
+  const name = clean(v);
+  if (name.length < 2) throw new HttpError(400, 'Give the session a name of at least 2 characters, for example "MBA Batch A – Lab 3".', { field: 'name' });
+  if (name.length > 100) throw new HttpError(400, 'Session name must be 100 characters or fewer.', { field: 'name' });
+  return name;
+};
+
+const SESSION_COLS = `s.id, s.name, s.started_at, s.ended_at, (s.ended_at IS NULL) AS live,
+  extract(epoch FROM (coalesce(s.ended_at, now()) - s.started_at))::int AS seconds,
+  (SELECT count(*) FROM attendance a WHERE a.session_id = s.id) AS attendees,
+  (SELECT count(*) FROM events e WHERE e.class_session_id = s.id) AS events,
+  (SELECT count(*) FROM events e WHERE e.class_session_id = s.id AND e.type = 'calculate') AS calculations`;
+
+async function sessions(q) {
+  const page = int(q.page, 1, 1, 100000);
+  const size = int(q.size, 20, 5, 100);
+  const total = await sql('SELECT count(*)::int AS n FROM class_sessions');
+  const { rows } = await sql(`SELECT ${SESSION_COLS} FROM class_sessions s ORDER BY s.started_at DESC LIMIT $1 OFFSET $2`, [size, (page - 1) * size]);
+  const live = rows.find((r) => r.live) || (await sql(`SELECT ${SESSION_COLS} FROM class_sessions s WHERE s.ended_at IS NULL`)).rows[0] || null;
+  return { total: total.rows[0].n, page, size, items: rows.map(num), live: live ? num(live) : null };
+}
+
+const ATTENDANCE_SQL = `SELECT u.id AS user_id, u.name, u.email, u.institute, a.first_seen_at, a.last_seen_at, a.via,
+    (SELECT count(*) FROM events e WHERE e.class_session_id = a.session_id AND e.user_id = a.user_id AND e.type NOT IN ('signin', 'signup', 'session_start')) AS actions,
+    (SELECT count(*) FROM events e WHERE e.class_session_id = a.session_id AND e.user_id = a.user_id AND e.type = 'calculate') AS calculations,
+    (SELECT string_agg(DISTINCT e.method, ', ') FROM events e WHERE e.class_session_id = a.session_id AND e.user_id = a.user_id AND e.type = 'calculate') AS methods
+  FROM attendance a JOIN users u ON u.id = a.user_id WHERE a.session_id = $1`;
+
+async function sessionDetail(q) {
+  const id = int(q.id, 0, 0, Number.MAX_SAFE_INTEGER);
+  const s = await sql(`SELECT ${SESSION_COLS} FROM class_sessions s WHERE s.id = $1`, [id]);
+  if (!s.rows[0]) throw new HttpError(404, 'Session not found. It may have been deleted.');
+  const [att, methods] = await Promise.all([
+    sql(`${ATTENDANCE_SQL} ORDER BY a.first_seen_at ASC`, [id]),
+    sql(`SELECT method, count(*) AS runs, count(*) FILTER (WHERE ok) AS ok, count(DISTINCT user_id) AS users
+      FROM events WHERE class_session_id = $1 AND type = 'calculate' AND method IS NOT NULL GROUP BY method ORDER BY runs DESC`, [id]),
+  ]);
+  return { session: num(s.rows[0]), attendance: att.rows.map(num), methods: methods.rows.map(num) };
+}
+
 const csvCell = (v) => {
   if (v === null || v === undefined) return '';
   let s = v instanceof Date ? v.toISOString() : typeof v === 'object' ? JSON.stringify(v) : String(v);
@@ -162,6 +206,25 @@ async function exportData(req, res, q) {
     const cols = ['id', 'created_at', 'name', 'email', 'institute', 'type', 'method', 'ok', 'duration_ms', 'summary'];
     if (withInputs) cols.push('payload');
     return send(res, 200, toCsv(rows, cols), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="dma-activity.csv"' });
+  }
+  if (q.what === 'attendance') {
+    const id = int(q.session, 0, 0, Number.MAX_SAFE_INTEGER);
+    const s = await sql('SELECT id, name, started_at, ended_at FROM class_sessions WHERE id = $1', [id]);
+    if (!s.rows[0]) throw new HttpError(404, 'Session not found.');
+    const ist = (col) => `to_char(${col} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS')`;
+    const { rows } = await sql(`SELECT $2::text AS session, x.name, x.email, x.institute,
+        ${ist('x.first_seen_at')} AS time, ${ist('x.last_seen_at')} AS last_active,
+        CASE x.via WHEN 'signin' THEN 'Signed in' WHEN 'signup' THEN 'Signed up' WHEN 'open' THEN 'Opened the app' ELSE 'Was active' END AS joined_by,
+        x.actions, x.calculations, coalesce(x.methods, '') AS methods,
+        ${ist('$3::timestamptz')} AS session_started, coalesce(${ist('$4::timestamptz')}, 'Still running') AS session_ended
+      FROM (${ATTENDANCE_SQL}) x ORDER BY x.first_seen_at ASC`, [id, s.rows[0].name, s.rows[0].started_at, s.rows[0].ended_at]);
+    const PRETTY = { electre1: 'ELECTRE-1', topsis: 'TOPSIS', promethee: 'PROMETHEE' };
+    rows.forEach((r) => { r.methods = r.methods ? r.methods.split(', ').map((m) => PRETTY[m] || m).join('; ') : ''; });
+    const header = ['Session name', 'Name', 'Email', 'Institute', 'Time (IST)', 'Last active (IST)', 'Joined by', 'Actions', 'Calculations', 'Methods used', 'Session started (IST)', 'Session ended (IST)'];
+    const cols = ['session', 'name', 'email', 'institute', 'time', 'last_active', 'joined_by', 'actions', 'calculations', 'methods', 'session_started', 'session_ended'];
+    const csv = [header.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n');
+    const slug = s.rows[0].name.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || `session-${id}`;
+    return send(res, 200, `\uFEFF${csv}`, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="attendance-${slug}.csv"` });
   }
   throw new HttpError(400, 'Unknown export.');
 }
@@ -212,6 +275,38 @@ export default handle(async (req, res) => {
         if (!r.rowCount) throw new HttpError(404, 'User not found.');
         return send(res, 200, { ok: true });
       }
+      case 'startSession': {
+        const name = sessionName(body.name);
+        try {
+          const { rows } = await sql('INSERT INTO class_sessions (name) VALUES ($1) RETURNING id, name, started_at', [name]);
+          forgetLiveSession();
+          return send(res, 201, { ok: true, session: num(rows[0]) });
+        } catch (e) {
+          if (e.code === '23505') {
+            const live = await liveSession({ fresh: true });
+            throw new HttpError(409, `"${live?.name ?? 'Another session'}" is still running. End it before starting a new one.`);
+          }
+          throw e;
+        }
+      }
+      case 'endSession': {
+        const r = await sql('UPDATE class_sessions SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING id', [id]);
+        forgetLiveSession();
+        if (!r.rowCount) throw new HttpError(409, 'This session has already ended.');
+        return send(res, 200, { ok: true });
+      }
+      case 'renameSession': {
+        const r = await sql('UPDATE class_sessions SET name = $1 WHERE id = $2', [sessionName(body.name), id]);
+        forgetLiveSession();
+        if (!r.rowCount) throw new HttpError(404, 'Session not found.');
+        return send(res, 200, { ok: true });
+      }
+      case 'deleteSession': {
+        const r = await sql('DELETE FROM class_sessions WHERE id = $1', [id]);
+        forgetLiveSession();
+        if (!r.rowCount) throw new HttpError(404, 'Session not found.');
+        return send(res, 200, { ok: true });
+      }
       case 'deleteEvent': {
         await sql('DELETE FROM events WHERE id = $1', [id]);
         return send(res, 200, { ok: true });
@@ -229,6 +324,8 @@ export default handle(async (req, res) => {
     case 'events': return send(res, 200, { ok: true, ...(await events(q)) });
     case 'event': return send(res, 200, { ok: true, ...(await event(q)) });
     case 'export': return exportData(req, res, q);
+    case 'sessions': return send(res, 200, { ok: true, ...(await sessions(q)) });
+    case 'session': return send(res, 200, { ok: true, ...(await sessionDetail(q)) });
     default: throw new HttpError(400, 'Unknown action.');
   }
 });

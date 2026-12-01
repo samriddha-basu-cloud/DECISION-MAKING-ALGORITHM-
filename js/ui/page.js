@@ -206,7 +206,7 @@ export class MethodPage {
         <button class="mbutton" data-a="example" title="Load the worked example"><span>See example</span></button>
         <button class="mbutton" data-a="calc" title="Calculate the ranking (Ctrl+Enter)"><span>Calculate</span></button>
         <button class="mbutton" data-a="clear" title="Clear all inputs"><span>Clear</span></button>
-        <button class="mbutton" data-a="steps" title="Show the calculation steps (untick Result Only first)"><span>Show Steps</span></button>
+        <button class="mbutton" data-a="steps" title="Show the step-by-step working of the calculation"><span>Show Steps</span></button>
         <button class="mbutton" data-a="plot" title="Plot the result"><span>Plot Graph</span></button>
         <label class="mcheck result-only" title="Untick to record the calculation steps"><input type="checkbox" class="ro" checked><span class="box"></span>Result Only</label>
       </div></footer>
@@ -396,7 +396,7 @@ export class MethodPage {
   }
 
   syncButtons() {
-    this.btn.steps.disabled = this.ro.checked;
+    this.btn.steps.disabled = false;
     if (this.cfg.pf) this.btn.clear.disabled = !!this.stepsView;
     const has = this.out.value.trim() !== '';
     this.copyBtn.disabled = !has;
@@ -769,21 +769,30 @@ export class MethodPage {
     }
   }
 
-  async calculate() {
-    if (this.busy) { runner.cancel(); return; }
+  /** Signature of the inputs, so steps computed earlier can be reused only for the same data. */
+  inputSig(params = this.params()) {
+    const { resultOnly, ...rest } = params;
+    return JSON.stringify(rest);
+  }
+
+  async calculate({ withSteps = false } = {}) {
+    if (this.busy) { runner.cancel(); return false; }
     document.activeElement?.blur?.();
     this.hasSteps = false;
     this.stepsHtml = null;
+    this.stepsSig = null;
     this.lastRun = null;
     this.calcStatus.textContent = '';
     if (!(this.alt.value > 0 && this.crit.value > 0)) {
       this.out.value = '';
       autoGrow(this.out);
       this.syncButtons();
-      toast('Set Alternatives and Criteria to at least 1, or click SEE EXAMPLE.', 3500, 'warn');
-      return;
+      toast(withSteps ? 'There is nothing to show yet. Enter your data or click SEE EXAMPLE, then try again.' : 'Set Alternatives and Criteria to at least 1, or click SEE EXAMPLE.', 3500, 'warn');
+      return false;
     }
     const params = this.params();
+    if (withSteps) params.resultOnly = false;
+    const sig = this.inputSig(params);
     const state = this.getState();
     this.setBusy(true);
     const t0 = performance.now();
@@ -792,7 +801,7 @@ export class MethodPage {
       ({ result: r, ms } = await runner.run(this.method, params));
     } catch (e) {
       this.setBusy(false);
-      if (e.name === 'Cancelled') { toast('Calculation cancelled.', 2000, 'info'); return; }
+      if (e.name === 'Cancelled') { toast('Calculation cancelled.', 2000, 'info'); return false; }
       this.out.value = '';
       autoGrow(this.out);
       this.syncButtons();
@@ -801,18 +810,19 @@ export class MethodPage {
       if (e.cell) this.highlight(e.cell);
       track('calculate', { method: this.method, ok: false, duration: performance.now() - t0, summary: e.message, payload: { ...state, output: undefined, error: e.message } });
       if (!known) track('error', { method: this.method, summary: `calculate: ${e.message}`, payload: { stack: String(e.stack || '').slice(0, 2000) } });
-      return;
+      return false;
     }
     this.setBusy(false);
     this.out.value = r.result;
     autoGrow(this.out);
     if (r.result) this.lastRun = r;
-    if (r.steps) { this.hasSteps = true; this.stepsHtml = r.steps; }
+    if (r.steps) { this.hasSteps = true; this.stepsHtml = r.steps; this.stepsSig = sig; }
     this.calcStatus.textContent = r.result ? `Calculated in ${ms < 1 ? '<1' : Math.round(ms)} ms` : '';
     this.syncButtons();
     this.changed();
     const first = (r.result.split('\n')[1] || '').trim();
     track('calculate', { method: this.method, ok: true, duration: ms, summary: first, payload: { ...state, output: r.result } });
+    return !!r.result;
   }
 
   clear({ silent = false } = {}) {
@@ -836,9 +846,17 @@ export class MethodPage {
     track('equal_weights', { method: this.method });
   }
 
-  showSteps() {
-    if (this.stepsView) return;
-    if (!this.hasSteps) { toast('No data found,try after calculate.', 3000); return; }
+  async showSteps() {
+    if (this.stepsView || this.busy) return;
+    // Steps are produced on demand: "Result Only" skips them for speed, and data may have changed since the last run.
+    if (!this.hasSteps || !this.stepsHtml || this.stepsSig !== this.inputSig()) {
+      const ok = await this.calculate({ withSteps: true });
+      if (!ok || !this.hasSteps) {
+        if (ok) toast('This calculation produced no steps to show.', 3000, 'warn');
+        return;
+      }
+      if (this.stepsView || !this.host.isConnected) return;
+    }
     const scroll = $('.scroll', this.host);
     const v = h(`<div class="steps-view" role="dialog" aria-label="Calculation steps"><iframe title="Calculation steps" sandbox="allow-same-origin allow-modals"></iframe>
       <div class="btns"><button class="mbutton" data-a="back"><span>Back</span></button><button class="mbutton" data-a="print"><span>Print</span></button><button class="mbutton" data-a="save"><span>Save</span></button></div></div>`);
@@ -910,19 +928,51 @@ export class MethodPage {
 
   openChart(r) {
     this.closeChart();
-    const pop = h('<div class="chart-popup" role="dialog" aria-label="Chart"><div class="chart-scroll"><div class="chart-host"></div></div><button class="mbutton back"><span>Back</span></button></div>');
+    const pop = h(`<div class="chart-popup" role="dialog" aria-modal="true" aria-label="TOPSIS chart">
+      <div class="chart-panel">
+        <div class="chart-head"><span>Closeness coefficient by alternative</span><button class="chart-x" type="button" aria-label="Close chart" title="Close (Esc)">&#x2715;</button></div>
+        <div class="chart-scroll"><div class="chart-host"></div></div>
+        <div class="chart-foot"><button class="mbutton dl" type="button"><span>Save PNG</span></button><button class="mbutton back" type="button"><span>Close</span></button></div>
+      </div></div>`);
     this.host.append(pop);
+    const panel = $('.chart-panel', pop);
     const scroll = $('.chart-scroll', pop);
-    scroll.style.left = '9px';
-    scroll.style.top = '9px';
-    renderChart($('.chart-host', pop), r.scores, r.ranks, this.model.headers('v'), this.host.clientHeight);
-    scroll.style.maxWidth = `${this.host.clientWidth - 18}px`;
-    $('.back', pop).addEventListener('click', () => this.closeChart());
-    this.chartKey = (e) => { if (e.key === 'Escape') this.closeChart(); };
-    this.chartOutside = (e) => { if (!this.host.contains(e.target)) this.closeChart(); };
+    // fit the chart into the visible part of the page so the close controls are always on screen
+    const avail = Math.max(220, this.host.clientHeight - 24 - $('.chart-head', pop).offsetHeight - $('.chart-foot', pop).offsetHeight - 8);
+    renderChart($('.chart-host', pop), r.scores, r.ranks, this.model.headers('v'), avail, { fit: true });
+    panel.style.maxWidth = `${this.host.clientWidth - 24}px`;
+    const close = () => this.closeChart();
+    $('.chart-x', pop).addEventListener('click', close);
+    $('.back', pop).addEventListener('click', close);
+    $('.dl', pop).addEventListener('click', () => this.saveChartPng());
+    pop.addEventListener('pointerdown', (e) => { if (e.target === pop) close(); });
+    this.chartKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    this.chartOutside = (e) => { if (!this.host.contains(e.target)) close(); };
     addEventListener('keydown', this.chartKey);
     setTimeout(() => addEventListener('pointerdown', this.chartOutside, true));
     this.chart = pop;
+    $('.chart-x', pop).focus({ preventScroll: true });
+  }
+
+  async saveChartPng() {
+    const el = this.chart && $('.chart-host svg', this.chart);
+    if (!el) return;
+    try {
+      const w = Number(el.getAttribute('width')), hgt = Number(el.getAttribute('height'));
+      const src = new XMLSerializer().serializeToString(el);
+      const img = new Image();
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(src)}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = w * 2; c.height = hgt * 2;
+      const ctx = c.getContext('2d');
+      ctx.scale(2, 2);
+      ctx.drawImage(img, 0, 0);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+      if (!blob) throw new Error('empty image');
+      download(`${this.method}-chart.png`, blob);
+      track('save_chart', { method: this.method });
+    } catch (e) { toast(`Could not save the chart: ${e.message}`, 3500); }
   }
 
   closeChart() {
@@ -931,6 +981,7 @@ export class MethodPage {
     this.chart = null;
     removeEventListener('keydown', this.chartKey);
     removeEventListener('pointerdown', this.chartOutside, true);
+    this.btn.plot?.focus?.({ preventScroll: true });
   }
 
   closeOverlays() {

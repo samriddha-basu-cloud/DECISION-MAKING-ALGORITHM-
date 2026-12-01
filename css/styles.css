@@ -198,9 +198,23 @@ body:has(#app:not([hidden])) .toast { bottom: 100px; }
 .steps-view .btns { position: absolute; right: 20px; bottom: 0; display: flex; gap: 10px; }
 
 /* ---------- Chart popup (ChartViewPopup.qml) ---------- */
-.chart-popup { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 30; }
-.chart-scroll { position: absolute; left: 0; top: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
-.chart-popup .back { position: absolute; right: 10px; bottom: 4px; }
+.chart-popup {
+  position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  padding: 12px; background: rgba(0, 0, 0, 0.6); animation: chart-in 0.15s ease-out;
+}
+@keyframes chart-in { from { opacity: 0; } }
+.chart-panel {
+  display: flex; flex-direction: column; max-height: 100%; min-width: 0; background: #1f2a3a; border: 1px solid #3c5068;
+  border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); overflow: hidden;
+}
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 14px; color: #fff; font: 500 14px var(--font); }
+.chart-x {
+  width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #fff; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.chart-x:hover, .chart-x:focus-visible { background: rgba(255, 255, 255, 0.14); outline: none; }
+.chart-scroll { overflow: auto; min-height: 0; padding: 0 8px; }
+.chart-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 8px; }
+@media (prefers-reduced-motion: reduce) { .chart-popup { animation: none; } }
 .chart-tip {
   position: absolute; z-index: 2; padding: 8px 12px; border-radius: 2px; background: #616161; color: #fff;
   font: 400 14px var(--font); white-space: nowrap; pointer-events: none;
@@ -408,3 +422,19 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 3px; background: #
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- Live class session chip ---------- */
+.live-chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 260px; margin-right: 6px; padding: 0 12px 0 10px;
+  border-radius: 15px; background: rgba(102, 187, 106, 0.16); border: 1px solid rgba(102, 187, 106, 0.55); color: #c8e6c9;
+  font: 500 13px var(--font); cursor: default; flex: none;
+}
+.live-chip[hidden] { display: none; }
+.live-chip .live-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-chip .live-dot { width: 9px; height: 9px; border-radius: 50%; background: #66bb6a; flex: none; animation: live-pulse 1.8s infinite; }
+@keyframes live-pulse { 0% { box-shadow: 0 0 0 0 rgba(102, 187, 106, 0.7); } 70% { box-shadow: 0 0 0 7px rgba(102, 187, 106, 0); } 100% { box-shadow: 0 0 0 0 rgba(102, 187, 106, 0); } }
+@media (max-width: 600px) {
+  .live-chip { width: 30px; padding: 0; justify-content: center; }
+  .live-chip .live-text { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .live-chip .live-dot { animation: none; } }

@@ -3,11 +3,13 @@
 import { handle, readJson, send, HttpError, clientIp, query } from '../lib/http.js';
 import { sql } from '../lib/db.js';
 import { requireUser } from '../lib/users.js';
+import { markAttendance } from '../lib/sessions.js';
 
 const TYPES = new Set([
   'session_start', 'method_open', 'example', 'calculate', 'clear', 'show_steps', 'save_steps', 'print_steps',
   'plot', 'copy_table', 'import_csv', 'export_csv', 'save_problem', 'open_problem', 'copy_result',
   'download_result', 'restore_history', 'restore_draft', 'error', 'signout', 'equal_weights', 'undo_clear',
+  'save_chart',
 ]);
 const METHODS = new Set(['electre1', 'topsis', 'promethee']);
 const MAX_EVENTS = 50;
@@ -57,18 +59,24 @@ export default handle(async (req, res) => {
   if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed.');
   const body = await readJson(req);
   const list = Array.isArray(body.events) ? body.events.slice(0, MAX_EVENTS).map(cleanEvent).filter(Boolean) : [];
+  const ip = clientIp(req);
+  // activity during a live session counts as attendance, and is tagged with the session
+  const att = list.length ? await markAttendance(u.id, 'activity', ip) : { session: null };
+  const live = att.session?.id ?? null;
+  const since = att.session ? new Date(att.session.started_at).getTime() : 0;
+  // events queued offline before the session started are not part of it
+  const tag = (e) => (live && (!e.time || Date.parse(e.time) >= since - 60e3) ? live : null);
   if (list.length) {
-    const ip = clientIp(req);
     const ua = String(req.headers['user-agent'] || '').slice(0, 300);
     const values = [];
     const params = [];
     list.forEach((e, i) => {
-      const b = i * 12;
-      values.push(`(${Array.from({ length: 12 }, (_, k) => `$${b + k + 1}`).join(',')})`);
-      params.push(u.id, e.type, e.method, e.ok, e.duration, e.summary, e.payload ? JSON.stringify(e.payload) : null, e.session, e.time, ip, ua, e.clientId);
+      const b = i * 13;
+      values.push(`(${Array.from({ length: 13 }, (_, k) => `$${b + k + 1}`).join(',')})`);
+      params.push(u.id, e.type, e.method, e.ok, e.duration, e.summary, e.payload ? JSON.stringify(e.payload) : null, e.session, e.time, ip, ua, e.clientId, tag(e));
     });
     // client_id makes retries safe: an event delivered twice is stored once
-    await sql(`INSERT INTO events (user_id, type, method, ok, duration_ms, summary, payload, session_id, client_time, ip, ua, client_id)
+    await sql(`INSERT INTO events (user_id, type, method, ok, duration_ms, summary, payload, session_id, client_time, ip, ua, client_id, class_session_id)
       VALUES ${values.join(',')} ON CONFLICT (client_id) DO NOTHING`, params);
   }
   await sql('UPDATE users SET last_seen_at = now() WHERE id = $1', [u.id]);

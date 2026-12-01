@@ -12,7 +12,7 @@ const TYPE_LABEL = {
   calculate: 'Calculated', clear: 'Cleared', undo_clear: 'Undid clear', show_steps: 'Viewed steps', save_steps: 'Saved steps', print_steps: 'Printed steps',
   plot: 'Plotted', copy_table: 'Copied table', import_csv: 'Imported CSV', export_csv: 'Exported CSV', save_problem: 'Saved problem file',
   open_problem: 'Opened problem file', copy_result: 'Copied result', download_result: 'Downloaded result', restore_history: 'Restored from history',
-  restore_draft: 'Restored draft', equal_weights: 'Equal weights', error: 'Error', signout: 'Signed out',
+  restore_draft: 'Restored draft', equal_weights: 'Equal weights', error: 'Error', signout: 'Signed out', save_chart: 'Saved chart',
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -33,8 +33,8 @@ const methodTag = (m) => (m && METHOD[m] ? `<span style="white-space:nowrap"><sp
 
 let token = null;
 try { token = sessionStorage.getItem(KEY); } catch { token = null; }
-let view = 'overview';
-const state = { days: 30, users: { q: '', status: '', sort: 'created_at', dir: 'desc', page: 1 }, events: { type: '', method: '', ok: '', q: '', from: '', to: '', user: '', page: 1 } };
+let view = 'sessions';
+const state = { sessionId: null, days: 30, users: { q: '', status: '', sort: 'created_at', dir: 'desc', page: 1 }, events: { type: '', method: '', ok: '', q: '', from: '', to: '', user: '', session: '', page: 1 } };
 
 function toast(text, error = false) {
   const t = $('#toast');
@@ -67,6 +67,9 @@ function showLogin(message = '', info = false) {
 }
 function logout(message = '') {
   token = null;
+  clearTimeout(viewTimer);
+  clearTimeout(liveTimer);
+  $('#live-bar').hidden = true;
   try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
   showLogin(message, !!message);
 }
@@ -108,15 +111,18 @@ function start() {
   $('#login').hidden = true;
   $('#admin').hidden = false;
   render();
+  pollLive();
 }
-document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; render(); }));
+document.querySelectorAll('.nav button').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; if (view === 'sessions') state.sessionId = null; render(); }));
 $('#refresh').addEventListener('click', () => render());
 $('#logout').addEventListener('click', () => logout('Signed out.'));
 
 function render() {
+  clearTimeout(viewTimer);
   document.querySelectorAll('.nav button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)));
   $('#updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-  if (view === 'overview') renderOverview();
+  if (view === 'sessions') renderSessions();
+  else if (view === 'overview') renderOverview();
   else if (view === 'users') renderUsers();
   else renderActivity();
 }
@@ -364,10 +370,11 @@ async function exportCsv(what, extra = '') {
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = what === 'users' ? `dma-users-${new Date().toISOString().slice(0, 10)}.csv` : `dma-activity-${new Date().toISOString().slice(0, 10)}.csv`;
+    const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1];
+    a.download = what === 'attendance' && named ? named : what === 'users' ? `dma-users-${new Date().toISOString().slice(0, 10)}.csv` : `dma-activity-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast('Export downloaded.');
+    toast(what === 'attendance' ? 'Attendance downloaded.' : 'Export downloaded.');
   } catch (e) { toast(e.message || 'Export failed.', true); }
 }
 
@@ -458,6 +465,7 @@ async function renderActivity() {
   const typeOpts = Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}" ${s.type === k ? 'selected' : ''}>${v}</option>`).join('');
   const head = h(`<div class="view-head"><h2>Activity</h2>
     ${s.user ? `<span class="pill">User: ${esc(s.userLabel || s.user)} <button class="btn ghost" data-a="clear-user" style="height:20px;padding:0 4px" aria-label="Clear user filter">✕</button></span>` : ''}
+    ${s.session ? `<span class="pill">Session: ${esc(s.sessionLabel || s.session)} <button class="btn ghost" data-a="clear-session" style="height:20px;padding:0 4px" aria-label="Clear session filter">✕</button></span>` : ''}
     <input class="input sm" type="search" placeholder="Search user, institute, result" value="${esc(s.q)}" aria-label="Search activity">
     <select data-f="type" aria-label="Type"><option value="">All events</option>${typeOpts}</select>
     <select data-f="method" aria-label="Method"><option value="">All methods</option>${Object.entries(METHOD).map(([k, m]) => `<option value="${k}" ${s.method === k ? 'selected' : ''}>${m.name}</option>`).join('')}</select>
@@ -475,7 +483,8 @@ async function renderActivity() {
     s.page = 1; loadEvents(body);
   }));
   head.querySelector('[data-a=clear-user]')?.addEventListener('click', () => { s.user = ''; s.userLabel = ''; renderActivity(); });
-  const qs = () => `&type=${s.type}&method=${s.method}&ok=${s.ok}&q=${encodeURIComponent(s.q)}&from=${s.from}&to=${s.to}&user=${s.user}`;
+  head.querySelector('[data-a=clear-session]')?.addEventListener('click', () => { s.session = ''; s.sessionLabel = ''; renderActivity(); });
+  const qs = () => `&type=${s.type}&method=${s.method}&ok=${s.ok}&q=${encodeURIComponent(s.q)}&from=${s.from}&to=${s.to}&user=${s.user}&session=${s.session}`;
   head.querySelector('[data-a=export]').addEventListener('click', () => exportCsv('events', qs()));
   head.querySelector('[data-a=export-inputs]').addEventListener('click', () => exportCsv('events', `${qs()}&inputs=1`));
   loadEvents(body);
@@ -485,7 +494,7 @@ async function loadEvents(body) {
   const s = state.events;
   loading(body);
   let d;
-  try { d = await call(`/api/admin?action=events&type=${s.type}&method=${s.method}&ok=${s.ok}&q=${encodeURIComponent(s.q)}&from=${s.from}&to=${s.to}&user=${s.user}&page=${s.page}&size=50`); }
+  try { d = await call(`/api/admin?action=events&type=${s.type}&method=${s.method}&ok=${s.ok}&q=${encodeURIComponent(s.q)}&from=${s.from}&to=${s.to}&user=${s.user}&session=${s.session}&page=${s.page}&size=50`); }
   catch (e) { if (e.kind !== 'auth') failed(body, e, () => loadEvents(body)); return; }
   const wrap = h('<div class="table-wrap"></div>');
   wrap.append(eventsTable(d.items, { showUser: true, empty: 'No activity matches these filters.' }));
@@ -561,6 +570,231 @@ function renderPayload(ev) {
     wrap.append(btn);
   }
   return wrap;
+}
+
+
+/* ------------------------------------------------------------------ class sessions & attendance */
+let viewTimer = null;
+let liveTimer = null;
+let liveNow = null;
+const VIA = { signin: 'Signed in', signup: 'Signed up', open: 'Opened the app', activity: 'Was active' };
+const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—');
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60);
+  if (hh) return `${hh} h ${mm} min`;
+  if (mm) return `${mm} min`;
+  return `${sec} s`;
+}
+const sinceStart = (s) => (Date.now() - new Date(s.started_at).getTime()) / 1000;
+
+/** The banner under the top bar, visible on every page while a session is live. */
+function paintLiveBar(live) {
+  liveNow = live;
+  const bar = $('#live-bar');
+  if (!live) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  bar.replaceChildren(h(`<div class="live-inner"><span class="live-dot" aria-hidden="true"></span>
+    <span><b>${esc(live.name)}</b> is live · started ${fmtTime(live.started_at)} · <span data-el="elapsed">${fmtDuration(sinceStart(live))}</span></span>
+    <span class="live-count"><b>${fmtN(live.attendees)}</b> present</span>
+    <span class="live-actions"><button class="btn" data-a="view">View attendance</button><button class="btn" data-a="csv">Export CSV</button><button class="btn danger" data-a="end">End session</button></span></div>`));
+  bar.querySelector('[data-a=view]').addEventListener('click', () => { view = 'sessions'; state.sessionId = null; render(); });
+  bar.querySelector('[data-a=csv]').addEventListener('click', () => exportCsv('attendance', `&session=${live.id}`));
+  bar.querySelector('[data-a=end]').addEventListener('click', () => endSession(live));
+}
+
+async function pollLive() {
+  clearTimeout(liveTimer);
+  if (!token) return;
+  try {
+    const d = await call('/api/admin?action=sessions&size=5');
+    paintLiveBar(d.live);
+  } catch { /* keep the last state; the next poll retries */ }
+  liveTimer = setTimeout(pollLive, document.hidden ? 60000 : 15000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token) pollLive(); });
+setInterval(() => {
+  const el = document.querySelector('#live-bar [data-el=elapsed]');
+  if (el && liveNow) el.textContent = fmtDuration(sinceStart(liveNow));
+  document.querySelectorAll('[data-live-elapsed]').forEach((x) => { x.textContent = fmtDuration((Date.now() - Number(x.dataset.liveElapsed)) / 1000); });
+}, 1000);
+
+async function endSession(s) {
+  if (!confirm(`End "${s.name}"?\n\n${fmtN(s.attendees)} people are marked present. Attendance and activity are kept, and you can still export them.`)) return;
+  try {
+    await call('/api/admin', { method: 'POST', body: { action: 'endSession', id: s.id } });
+    toast(`"${s.name}" ended.`);
+  } catch (e) { if (e.kind !== 'auth') toast(e.message, true); }
+  pollLive();
+  if (view === 'sessions') render();
+}
+
+async function renderSessions() {
+  if (state.sessionId) return renderSessionDetail(state.sessionId);
+  const el = $('#view');
+  el.replaceChildren(h('<div class="view-head"><h2>Sessions &amp; attendance</h2></div>'));
+  const body = h('<div></div>');
+  el.append(body);
+  loading(body);
+  let d;
+  try { d = await call('/api/admin?action=sessions&size=50'); } catch (e) { if (e.kind !== 'auth') failed(body, e, renderSessions); return; }
+  paintLiveBar(d.live);
+  body.replaceChildren();
+  if (d.live) {
+    body.append(await liveCard(d.live));
+  } else {
+    const def = `Session ${new Date().toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+    const card = h(`<form class="session-start" novalidate>
+      <div><h3>Start a session</h3>
+      <p class="desc">While a session is running, everyone who signs in, or already has the app open, is marked present. Everything they do is recorded under the session, and you can export the attendance as a CSV file.</p></div>
+      <div class="start-row"><label class="sr" for="s-name">Session name</label>
+        <input id="s-name" class="input" name="name" maxlength="100" value="${esc(def)}" placeholder="For example: MBA Batch A – Lab 3" aria-describedby="s-msg">
+        <button class="btn primary-sm big" type="submit">Start session</button></div>
+      <div id="s-msg" class="field-msg"></div></form>`);
+    const input = card.querySelector('input');
+    card.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = input.value.trim().replace(/\s+/g, ' ');
+      const msg = card.querySelector('#s-msg');
+      msg.textContent = '';
+      if (name.length < 2) { msg.textContent = 'Give the session a name of at least 2 characters.'; input.focus(); return; }
+      const btn = card.querySelector('button');
+      btn.disabled = true;
+      try {
+        await call('/api/admin', { method: 'POST', body: { action: 'startSession', name } });
+        toast(`"${name}" started. Attendance is being recorded.`);
+        pollLive();
+        renderSessions();
+      } catch (err) { if (err.kind !== 'auth') { msg.textContent = err.message; btn.disabled = false; } }
+    });
+    body.append(card);
+    setTimeout(() => input.select(), 0);
+  }
+  body.append(pastSessions(d));
+}
+
+async function liveCard(live) {
+  const card = h(`<section class="live-card">
+    <div class="live-head"><div><div class="live-tag"><span class="live-dot" aria-hidden="true"></span>Live now</div><h3>${esc(live.name)}</h3>
+      <div class="sub-text">Started ${fmtDate(live.started_at)} · running for <span data-live-elapsed="${new Date(live.started_at).getTime()}">${fmtDuration(sinceStart(live))}</span></div></div>
+      <div class="actions"><button class="btn" data-a="rename">Rename</button><button class="btn" data-a="csv">Export attendance CSV</button><button class="btn danger" data-a="end">End session</button></div></div>
+    <div class="session-body"></div></section>`);
+  card.querySelector('[data-a=csv]').addEventListener('click', () => exportCsv('attendance', `&session=${live.id}`));
+  card.querySelector('[data-a=end]').addEventListener('click', () => endSession({ ...live, attendees: liveNow?.attendees ?? live.attendees }));
+  card.querySelector('[data-a=rename]').addEventListener('click', () => renameSession(live));
+  const sb = card.querySelector('.session-body');
+  await fillSession(sb, live.id, { live: true });
+  const tick = async () => {
+    if (view !== 'sessions' || state.sessionId || !card.isConnected) return;
+    await fillSession(sb, live.id, { live: true, quiet: true });
+    viewTimer = setTimeout(tick, 10000);
+  };
+  viewTimer = setTimeout(tick, 10000);
+  return card;
+}
+
+async function renameSession(s) {
+  const name = prompt('Rename session', s.name);
+  if (name === null) return;
+  try {
+    await call('/api/admin', { method: 'POST', body: { action: 'renameSession', id: s.id, name } });
+    toast('Session renamed.');
+    pollLive(); render();
+  } catch (e) { if (e.kind !== 'auth') toast(e.message, true); }
+}
+
+/** KPIs, attendance table and activity of one session. */
+async function fillSession(box, id, { live = false, quiet = false } = {}) {
+  if (!quiet) loading(box);
+  let d;
+  try { d = await call(`/api/admin?action=session&id=${id}`); }
+  catch (e) { if (e.kind !== 'auth' && !quiet) failed(box, e, () => fillSession(box, id, { live })); return null; }
+  const s = d.session;
+  const att = d.attendance;
+  const kpi = (label, value, sub = '') => `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+  const methodsLine = d.methods.length ? d.methods.map((m) => `${METHOD[m.method]?.name ?? m.method} ${fmtN(m.runs)}`).join(' · ') : 'none yet';
+  const frag = h('<div></div>');
+  frag.append(h(`<div class="kpis">
+    ${kpi('Present', fmtN(att.length), live ? 'updates every 10 seconds' : 'people marked present')}
+    ${kpi('Calculations', fmtN(s.calculations), methodsLine)}
+    ${kpi('Actions recorded', fmtN(s.events), 'everything done during the session')}
+    ${kpi('Duration', live ? `<span data-live-elapsed="${new Date(s.started_at).getTime()}">${fmtDuration(sinceStart(s))}</span>` : fmtDuration(s.seconds), live ? 'still running' : `ended ${fmtDate(s.ended_at)}`)}
+  </div>`));
+  const filter = h(`<div class="att-head"><h4>Attendance</h4><input class="input sm" type="search" placeholder="Filter by name, email or institute" aria-label="Filter attendance"></div>`);
+  const wrap = h(`<div class="table-wrap"><table class="data"><thead><tr><th>#</th><th>Name</th><th>Email</th><th>Institute</th><th>Joined</th><th>Last active</th><th>Joined by</th><th class="num">Actions</th><th class="num">Calculations</th><th>Methods</th></tr></thead><tbody></tbody></table></div>`);
+  const tbody = wrap.querySelector('tbody');
+  const paint = (q = '') => {
+    tbody.replaceChildren();
+    const rows = att.filter((a) => !q || `${a.name} ${a.email} ${a.institute}`.toLowerCase().includes(q));
+    if (!rows.length) tbody.append(h(`<table><tr><td colspan="10" class="empty">${att.length ? 'Nobody matches this filter.' : live ? 'Nobody has joined yet. People are marked present as soon as they sign in or open the app.' : 'Nobody attended this session.'}</td></tr></table>`).querySelector('tr'));
+    rows.forEach((a, i) => {
+      const tr = h(`<table><tr class="clickable" title="Open ${esc(a.name)}"><td class="num sub-text">${i + 1}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.email)}</td><td>${esc(a.institute)}</td>
+        <td style="white-space:nowrap">${fmtTime(a.first_seen_at)}</td><td style="white-space:nowrap">${live ? ago(a.last_seen_at) : fmtTime(a.last_seen_at)}</td><td>${esc(VIA[a.via] || a.via || '—')}</td>
+        <td class="num">${fmtN(a.actions)}</td><td class="num">${fmtN(a.calculations)}</td><td>${a.methods ? a.methods.split(', ').map((m) => methodTag(m)).join(' ') : '<span class="sub-text">—</span>'}</td></tr></table>`).querySelector('tr');
+      tr.addEventListener('click', () => openUser(a.user_id));
+      tbody.append(tr);
+    });
+  };
+  const prevQ = box.querySelector('.att-head input')?.value || '';
+  filter.querySelector('input').value = prevQ;
+  filter.querySelector('input').addEventListener('input', (e) => paint(e.target.value.trim().toLowerCase()));
+  paint(prevQ.trim().toLowerCase());
+  frag.append(filter, wrap);
+  const actHead = h(`<div class="att-head"><h4>Session activity</h4><button class="btn" data-a="all">Open in Activity</button></div>`);
+  actHead.querySelector('[data-a=all]').addEventListener('click', () => { Object.assign(state.events, { session: String(s.id), sessionLabel: s.name, user: '', userLabel: '', page: 1 }); view = 'activity'; render(); });
+  const actBox = h('<div class="table-wrap"></div>');
+  frag.append(actHead, actBox);
+  const hadFocus = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches('.att-head input');
+  box.replaceChildren(frag);
+  if (hadFocus) { const i = box.querySelector('.att-head input'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  try {
+    const r = await call(`/api/admin?action=events&session=${s.id}&size=25`);
+    actBox.replaceChildren(eventsTable(r.items, { showUser: true, empty: 'No activity recorded in this session yet.' }));
+  } catch (e) { if (e.kind !== 'auth') actBox.innerHTML = `<div class="alert">${esc(e.message)}</div>`; }
+  if (live && liveNow) { liveNow.attendees = att.length; const c = document.querySelector('#live-bar .live-count b'); if (c) c.textContent = fmtN(att.length); }
+  return d;
+}
+
+function pastSessions(d) {
+  const past = d.items.filter((x) => !x.live);
+  const wrap = h(`<section class="past"><div class="att-head"><h4>Past sessions</h4><span class="sub-text">${fmtN(past.length)} shown</span></div>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Session</th><th>Date</th><th>Time</th><th>Duration</th><th class="num">Present</th><th class="num">Calculations</th><th></th></tr></thead><tbody></tbody></table></div></section>`);
+  const tbody = wrap.querySelector('tbody');
+  if (!past.length) tbody.append(h('<table><tr><td colspan="7" class="empty">No past sessions yet. Sessions you end appear here with their attendance.</td></tr></table>').querySelector('tr'));
+  past.forEach((s) => {
+    const tr = h(`<table><tr class="clickable"><td><b>${esc(s.name)}</b></td><td style="white-space:nowrap">${new Date(s.started_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}</td>
+      <td style="white-space:nowrap">${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}</td><td>${fmtDuration(s.seconds)}</td><td class="num">${fmtN(s.attendees)}</td><td class="num">${fmtN(s.calculations)}</td>
+      <td class="row-actions"><button class="btn" data-a="csv" title="Download attendance as CSV">CSV</button></td></tr></table>`).querySelector('tr');
+    tr.addEventListener('click', (e) => { if (e.target.closest('button')) return; state.sessionId = s.id; render(); });
+    tr.querySelector('[data-a=csv]').addEventListener('click', () => exportCsv('attendance', `&session=${s.id}`));
+    tbody.append(tr);
+  });
+  return wrap;
+}
+
+async function renderSessionDetail(id) {
+  const el = $('#view');
+  const head = h(`<div class="view-head"><button class="btn ghost" data-a="back">← All sessions</button><h2>Session</h2></div>`);
+  const body = h('<section class="live-card"><div class="session-body"></div></section>');
+  el.replaceChildren(head, body);
+  head.querySelector('[data-a=back]').addEventListener('click', () => { state.sessionId = null; render(); });
+  const d = await fillSession(body.querySelector('.session-body'), id);
+  if (!d) return;
+  const s = d.session;
+  head.querySelector('h2').textContent = s.name;
+  const actions = h(`<div class="actions"><button class="btn" data-a="rename">Rename</button><button class="btn" data-a="csv">Export attendance CSV</button>${s.live ? '<button class="btn danger" data-a="end">End session</button>' : '<button class="btn danger" data-a="delete">Delete</button>'}</div>`);
+  head.append(actions);
+  actions.querySelector('[data-a=csv]').addEventListener('click', () => exportCsv('attendance', `&session=${s.id}`));
+  actions.querySelector('[data-a=rename]').addEventListener('click', () => renameSession(s));
+  actions.querySelector('[data-a=end]')?.addEventListener('click', () => endSession({ ...s, attendees: d.attendance.length }));
+  actions.querySelector('[data-a=delete]')?.addEventListener('click', async () => {
+    if (!confirm(`Delete "${s.name}" and its attendance list?\n\nThe activity itself stays in the Activity log, without the session label. This cannot be undone.`)) return;
+    try {
+      await call('/api/admin', { method: 'POST', body: { action: 'deleteSession', id: s.id } });
+      toast('Session deleted.');
+      state.sessionId = null; render();
+    } catch (e) { if (e.kind !== 'auth') toast(e.message, true); }
+  });
 }
 
 /* ------------------------------------------------------------------ boot */

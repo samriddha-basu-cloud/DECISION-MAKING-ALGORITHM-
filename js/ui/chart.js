@@ -15,10 +15,10 @@ const svg = (tag, attrs = {}) => {
  * @param {string[]} names         alternative names (tooltips)
  * @param {number} pageHeight
  */
-export function renderChart(host, values, ranks, names, pageHeight) {
+export function renderChart(host, values, ranks, names, pageHeight, { fit = false } = {}) {
   const W = Math.max(500, 40 * values.length);
-  // Qt sizes it to 95% of the page, but the popup clamps the visible chart to the page minus its margins
-  const H = Math.max(500, Math.min(pageHeight * 0.95, pageHeight - 61));
+  // Qt sizes it to 95% of the page; with fit the caller passes the exact space available
+  const H = fit ? Math.round(Math.max(220, pageHeight)) : Math.max(500, Math.min(pageHeight * 0.95, pageHeight - 61));
   const m = { left: 54, right: 21, top: 28, bottom: 44 };
   const pw = W - m.left - m.right;
   const ph = H - m.top - m.bottom;

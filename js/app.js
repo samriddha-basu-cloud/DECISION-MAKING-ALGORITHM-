@@ -102,6 +102,7 @@ async function signOut({ expired = false } = {}) {
   page?.destroy();
   page = null;
   currentMethod = null;
+  clearInterval(heartbeat);
   session.clear();
   clearQueue();
   gate(expired ? 'Your session has expired. Please sign in again.' : '');
@@ -239,6 +240,8 @@ async function gate(notice = '') {
 
 function enter(isNew = false) {
   userChip();
+  paintLive(session.live);
+  startHeartbeat();
   track('session_start', { summary: navigator.userAgent.slice(0, 200) });
   const wanted = location.hash.slice(1);
   if (METHODS[wanted]) loadMethod(wanted);
@@ -246,6 +249,35 @@ function enter(isNew = false) {
   if (isNew) toast(`Welcome, ${session.user.name.split(' ')[0]}! Your account is ready.`, 3500, 'info');
 }
 session.onChange(() => { if (session.user) userChip(); });
+
+/* ------------------------------------------------------------------ live class session (attendance) */
+function paintLive(live) {
+  document.querySelectorAll('.live-chip').forEach((c) => {
+    c.hidden = !live;
+    if (!live) return;
+    c.querySelector('.live-text').textContent = live.name;
+    c.title = `Live session: ${live.name}. Your attendance is recorded and your activity is shared with the session host.`;
+  });
+}
+session.onLive((live, { firstTime }) => {
+  paintLive(live);
+  if (live && firstTime) toast(`You are marked present in "${live.name}".`, 4000, 'info');
+});
+
+// While the app is open, check in every minute: keeps attendance current and notices sessions started later.
+let heartbeat = null;
+function startHeartbeat() {
+  clearInterval(heartbeat);
+  heartbeat = setInterval(ping, 60000);
+}
+let lastPing = 0;
+async function ping() {
+  if (!session.token || document.hidden || navigator.onLine === false || Date.now() - lastPing < 20000) return;
+  lastPing = Date.now();
+  const status = await session.verify();
+  if (status === 'invalid') { page?.saveDraftNow(); signOut({ expired: true }); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && session.token && authEl.hidden) ping(); });
 
 async function boot() {
   session.load();

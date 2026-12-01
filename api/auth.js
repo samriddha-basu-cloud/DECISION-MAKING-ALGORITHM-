@@ -4,9 +4,13 @@ import { handle, readJson, send, HttpError, clientIp } from '../lib/http.js';
 import { sql, rateLimited, recordAttempt, clearAttempts } from '../lib/db.js';
 import { hashPassword, verifyPassword } from '../lib/security.js';
 import { publicUser, userToken, requireUser } from '../lib/users.js';
+import { markAttendance } from '../lib/sessions.js';
 import { checkName, checkInstitute, checkEmail, checkPassword, clean, normalizeEmail } from '../js/shared/validate.js';
 
 const fieldError = (field, message) => new HttpError(400, message, { field });
+
+// What the client needs to show the "live session" chip.
+const liveInfo = ({ session, firstTime }) => (session ? { id: session.id, name: session.name, started_at: session.started_at, firstTime } : null);
 
 function waitText(sec) {
   const m = Math.ceil(sec / 60);
@@ -42,9 +46,10 @@ async function signup(req, res, body) {
     throw e;
   }
   await recordAttempt(`signup:${ip}`);
-  await sql(`INSERT INTO events (user_id, type, ok, summary, ip, ua) VALUES ($1,'signup',true,$2,$3,$4)`,
-    [row.id, `${name} (${institute})`, ip, String(req.headers['user-agent'] || '').slice(0, 300)]);
-  send(res, 201, { ok: true, token: userToken(row), user: publicUser(row) });
+  const att = await markAttendance(row.id, 'signup', ip);
+  await sql(`INSERT INTO events (user_id, type, ok, summary, ip, ua, class_session_id) VALUES ($1,'signup',true,$2,$3,$4,$5)`,
+    [row.id, `${name} (${institute})`, ip, String(req.headers['user-agent'] || '').slice(0, 300), att.session?.id ?? null]);
+  send(res, 201, { ok: true, token: userToken(row), user: publicUser(row), live: liveInfo(att) });
 }
 
 async function signin(req, res, body) {
@@ -71,8 +76,10 @@ async function signin(req, res, body) {
   if (u.status !== 'active') throw new HttpError(403, 'Your account has been disabled. Please contact the administrator.');
   await clearAttempts(`signin:${email}`);
   const r = await sql('UPDATE users SET login_count = login_count + 1, last_login_at = now(), last_seen_at = now() WHERE id = $1 RETURNING *', [u.id]);
-  await sql(`INSERT INTO events (user_id, type, ok, ip, ua) VALUES ($1,'signin',true,$2,$3)`, [u.id, ip, String(req.headers['user-agent'] || '').slice(0, 300)]);
-  send(res, 200, { ok: true, token: userToken(r.rows[0]), user: publicUser(r.rows[0]) });
+  const att = await markAttendance(u.id, 'signin', ip);
+  await sql(`INSERT INTO events (user_id, type, ok, ip, ua, class_session_id) VALUES ($1,'signin',true,$2,$3,$4)`,
+    [u.id, ip, String(req.headers['user-agent'] || '').slice(0, 300), att.session?.id ?? null]);
+  send(res, 200, { ok: true, token: userToken(r.rows[0]), user: publicUser(r.rows[0]), live: liveInfo(att) });
 }
 
 async function profile(req, res, body) {
@@ -111,7 +118,9 @@ export default handle(async (req, res) => {
   if (req.method === 'GET') {
     const u = await requireUser(req);
     await sql('UPDATE users SET last_seen_at = now() WHERE id = $1', [u.id]);
-    return send(res, 200, { ok: true, user: publicUser(u) });
+    // called when the app opens and every minute while it is open: counts as being present
+    const att = await markAttendance(u.id, 'open', clientIp(req));
+    return send(res, 200, { ok: true, user: publicUser(u), live: liveInfo(att) });
   }
   if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed.');
   const body = await readJson(req);

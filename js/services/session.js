@@ -5,11 +5,21 @@ import { api, ApiError } from './api.js';
 const KEY = 'dma.session.v1';
 let current = null; // { token, user, remember }
 const listeners = new Set();
+// Live class session announced by the server (not stored: it is re-checked on every visit)
+let live = null;
+const liveListeners = new Set();
+function setLive(next, firstTime = false) {
+  const changed = (live?.id ?? null) !== (next?.id ?? null) || live?.name !== next?.name;
+  live = next ? { id: next.id, name: next.name, started_at: next.started_at } : null;
+  if (changed || firstTime) liveListeners.forEach((f) => f(live, { firstTime: !!(next && (firstTime || next.firstTime)) }));
+}
 
 export const session = {
   get user() { return current?.user ?? null; },
   get token() { return current?.token ?? null; },
+  get live() { return live; },
   onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  onLive(fn) { liveListeners.add(fn); return () => liveListeners.delete(fn); },
 
   load() {
     current = store.get(KEY, 'local') || store.get(KEY, 'session');
@@ -23,6 +33,7 @@ export const session = {
   },
   clear() {
     current = null;
+    setLive(null);
     store.remove(KEY, 'local');
     store.remove(KEY, 'session');
     listeners.forEach((f) => f(null));
@@ -37,6 +48,7 @@ export const session = {
     try {
       const r = await api('/api/auth', { token: current.token, timeout: 8000, retries: 1 });
       if (r.user) this.save(current.token, r.user);
+      setLive(r.live || null, !!r.live?.firstTime);
       return 'valid';
     } catch (e) {
       if (e instanceof ApiError && (e.kind === 'auth' || e.status === 403)) { this.clear(); return 'invalid'; }
@@ -47,11 +59,13 @@ export const session = {
   async signIn(email, password, remember) {
     const r = await api('/api/auth', { method: 'POST', body: { action: 'signin', email, password } });
     this.save(r.token, r.user, remember);
+    setLive(r.live || null, !!r.live?.firstTime);
     return r.user;
   },
   async signUp(fields, remember) {
     const r = await api('/api/auth', { method: 'POST', body: { action: 'signup', ...fields } });
     this.save(r.token, r.user, remember);
+    setLive(r.live || null, !!r.live?.firstTime);
     return r.user;
   },
   async updateProfile(name, institute) {

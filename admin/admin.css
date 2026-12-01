@@ -142,7 +142,34 @@ table.data .mini-table td.h, .mini-table td.h { background: var(--cyan); }
 .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.25); border-top-color: var(--cyan); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* sessions & attendance */
+.live-bar { position: sticky; top: 56px; z-index: 19; background: #1d3b2a; border-bottom: 1px solid #2f6b47; }
+.live-inner { max-width: 1400px; margin: 0 auto; padding: 8px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13.5px; }
+.live-count { padding: 2px 10px; border-radius: 12px; background: rgba(102,187,106,.18); color: #c8e6c9; }
+.live-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.live-dot { width: 10px; height: 10px; border-radius: 50%; background: #66bb6a; box-shadow: 0 0 0 0 rgba(102,187,106,.7); animation: pulse 1.8s infinite; flex: none; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(102,187,106,0); } 100% { box-shadow: 0 0 0 0 rgba(102,187,106,0); } }
+.session-start { background: var(--surface-1); border-radius: 6px; padding: 18px 20px 8px; margin-bottom: 16px; border-left: 4px solid var(--cyan); }
+.session-start h3 { margin: 0 0 4px; font: 500 17px var(--font); }
+.session-start .desc { margin: 0 0 14px; color: var(--text-secondary); max-width: 75ch; }
+.start-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.start-row .input { flex: 1 1 320px; max-width: 520px; padding-right: 12px; }
+.btn.big { height: 42px; padding: 0 22px; font-size: 14px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.live-card { background: #333; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 18px; }
+.live-card .kpis { margin: 4px 0 14px; }
+.live-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.live-head h3 { margin: 4px 0 2px; font: 500 20px var(--font); }
+.live-head .actions { margin-left: auto; }
+.live-tag { display: inline-flex; align-items: center; gap: 8px; color: #a5d6a7; font-weight: 500; font-size: 13px; }
+.att-head { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; }
+.att-head h4 { margin: 0 auto 0 0; font: 500 15px var(--font); }
+.past { margin-top: 8px; }
+.row-actions { text-align: right; }
+.row-actions .btn { height: 28px; padding: 0 10px; }
+
 @media (max-width: 900px) {
+  .live-bar { top: 0; position: relative; }
   .card, .card.third { grid-column: span 12; }
   .topbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 8px; }
   .nav { height: 40px; order: 3; width: 100%; }
