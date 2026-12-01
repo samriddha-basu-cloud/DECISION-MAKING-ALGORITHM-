@@ -1,4 +1,4 @@
-// Worked examples shipped with the original desktop application.
+// Worked examples shipped with the original desktop application ("See example").
 
 export const EXAMPLES = {
   electre1: {
@@ -6,7 +6,7 @@ export const EXAMPLES = {
     criteria: 4,
     subgroups: 3,
     decisionMakers: 1,
-    weights: '0.45, 0.15, 0.25, 0.15',
+    weights: '0.45 , 0.15 , 0.25 , 0.15',
     tables: [
       [
         ['0.5,0.4,0.55', '0.4,0.5,0.5', '0.6,0.65,0.7', '0.35,0.5,0.44'],
@@ -22,7 +22,7 @@ export const EXAMPLES = {
     criteria: 4,
     subgroups: 3,
     decisionMakers: 3,
-    weights: '0.23, 0.34, 0.43',
+    weights: '0.23 , 0.34 , 0.43',
     tables: [
       [
         ['0.40,0.50', '0.30,0.60,0.70', '0.20,0.70', '0.30,0.70,0.80'],
@@ -52,7 +52,7 @@ export const EXAMPLES = {
     criteria: 6,
     subgroups: 3,
     decisionMakers: 2,
-    weights: '0.45, 0.11, 0.03, 0.17, 0.18, 0.06',
+    weights: '0.45 , 0.11 , 0.03 , 0.17 , 0.18 , 0.06',
     singleFunction: false,
     preferenceFunctions: 'LP(0.02,0.1,max) ,, CLP(0.1,max) ,, CCP(0.01,min) ,, QCP(0.01,max) ,, LCP(0.05,0.1,min) ,, UCP(min)',
     tables: [

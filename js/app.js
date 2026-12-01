@@ -1,490 +1,685 @@
-import { topsis } from './core/topsis.js';
+// Web replica of the DMA desktop application (main.qml, Electre1.qml, Topsis.qml, Promethee.qml, Table.qml ...).
 import { electre1 } from './core/electre1.js';
+import { topsis } from './core/topsis.js';
 import { promethee } from './core/promethee.js';
-import { PREFERENCE_FUNCTIONS } from './core/preference.js';
 import { EXAMPLES } from './core/examples.js';
-import { renderGraph } from './ui/graph.js';
-import { stepsToHtml, stepsDocument } from './ui/steps.js';
+import { renderChart } from './ui/chart.js';
+import { plotGraph } from './ui/fdg.js';
 
 const METHODS = {
-  electre1: {
-    run: electre1,
-    title: 'm-polar fuzzy ELECTRE-I',
-    blurb: 'Outranking method. Builds concordance and discordance matrices from one decision matrix and ranks alternatives by their net score.',
-    multiDM: false,
-    weightsLabel: 'Criteria weights',
-    weightsHint: (s) => `${s.criteria} values in [0, 1], one per criterion, separated by commas.`,
-    cellRule: (s) => `exactly ${s.subgroups} comma-separated number${s.subgroups > 1 ? 's' : ''}`,
-  },
-  topsis: {
-    run: topsis,
-    title: 'm-polar fuzzy TOPSIS',
-    blurb: 'Ranks alternatives by their closeness to the positive ideal solution, combining one table per decision maker.',
-    multiDM: true,
-    weightsLabel: 'Decision maker weights',
-    weightsHint: (s) => `${s.decisionMakers} value${s.decisionMakers > 1 ? 's' : ''} in [0, 1], one per decision maker, separated by commas.`,
-    cellRule: (s) => `up to ${s.subgroups} comma-separated value${s.subgroups > 1 ? 's' : ''} in [0, 1] (missing values take the cell's largest value)`,
-  },
-  promethee: {
-    run: promethee,
-    title: 'm-polar fuzzy PROMETHEE',
-    blurb: 'Pairwise preference method. Averages the decision makers, applies a preference function per criterion and ranks by net outranking flow.',
-    multiDM: true,
-    weightsLabel: 'Criteria weights',
-    weightsHint: (s) => `${s.criteria} values in [0, 1], one per criterion, separated by commas.`,
-    cellRule: (s) => `exactly ${s.subgroups} comma-separated value${s.subgroups > 1 ? 's' : ''} in [0, 1]`,
-  },
+  electre1: { title: 'M-polar fuzzy ELECTRE-1', run: electre1, multiDM: false, tableLabel: 'Decision Matrix' },
+  topsis: { title: 'M-polar fuzzy TOPSIS', run: topsis, multiDM: true, tableLabel: 'Variables', chart: true },
+  promethee: { title: 'M-polar fuzzy PROMETHEE', run: promethee, multiDM: true, tableLabel: 'Decision Maker Table', pf: true },
 };
+const PF_LABELS = ['LP(u,v,max)', 'CLP(q,max)', 'CCP(σ,max)', 'QCP(k,max)', 'LCP(l,m,max)', 'UCP(max)'];
+const PF_FUNCTIONS = ['LP(0.02,0.1,max)', 'CLP(0.1,max)', 'CCP(0.01,min)', 'QCP(0.01,max)', 'LCP(0.05,0.1,min)', 'UCP(min)'];
 
-const STORAGE_KEY = 'dma-web-state-v1';
-const $ = (id) => document.getElementById(id);
+const $ = (sel, root = document) => root.querySelector(sel);
+const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// ---------------------------------------------------------------- state
-function blankState(method) {
-  return {
-    alternatives: 3, criteria: 3, subgroups: 1, decisionMakers: 1,
-    weights: '', preferenceFunctions: method === 'promethee' ? 'UCP(max)' : '', singleFunction: method === 'promethee',
-    tables: [], alternativeNames: [], criteriaNames: [], current: 0,
+/* ------------------------------------------------------------------ TableListModel */
+class TableModel {
+  constructor() {
+    this.rows = 0; this.columns = 0; this.listCount = 1; this.current = 0;
+    this.defaultData = '0'; this.defaultV = 'Alternative'; this.defaultH = 'Criteria';
+    this.data = [[]]; this.v = []; this.h = [];
+  }
+  setRows(n) {
+    if (n === this.rows) return;
+    if (n > this.rows) {
+      for (let i = this.rows; i < n; i++) { this.v.push('null'); for (const l of this.data) l.push(Array(this.columns).fill(this.defaultData)); }
+    } else {
+      this.v.length = n;
+      for (const l of this.data) l.length = n;
+    }
+    this.rows = n;
+  }
+  setColumns(n) {
+    if (n === this.columns) return;
+    if (n > this.columns) {
+      for (let i = this.columns; i < n; i++) { this.h.push('null'); for (const l of this.data) for (const r of l) r.push(this.defaultData); }
+    } else {
+      this.h.length = n;
+      for (const l of this.data) for (const r of l) r.length = n;
+    }
+    this.columns = n;
+  }
+  setListCount(n) {
+    if (n <= 0 || n === this.listCount) return;
+    if (n > this.listCount) {
+      for (let i = this.listCount; i < n; i++) this.data.push(Array.from({ length: this.rows }, () => Array(this.columns).fill(this.defaultData)));
+    } else this.data.length = n;
+    this.listCount = n;
+    if (this.current > n - 1) this.current = n - 1;
+  }
+  header(orientation, i) {
+    const list = orientation === 'v' ? this.v : this.h;
+    if (i < 0 || i >= list.length) return '';
+    if (list[i] === 'null') list[i] = `${orientation === 'v' ? this.defaultV : this.defaultH} ${i + 1}`;
+    return list[i];
+  }
+  setHeader(orientation, i, value) {
+    const list = orientation === 'v' ? this.v : this.h;
+    if (i >= 0 && i < list.length) list[i] = value;
+  }
+  get(r, c) { return this.data[this.current]?.[r]?.[c] ?? ''; }
+  set(r, c, value) {
+    if (r >= 0 && r < this.rows && c >= 0 && c < this.columns) { this.data[this.current][r][c] = value; return true; }
+    return false;
+  }
+  headers(orientation) { return Array.from({ length: orientation === 'v' ? this.rows : this.columns }, (_, i) => this.header(orientation, i)); }
+  copyText() {
+    let text = '\t';
+    let html = `
+<style>
+    td{
+       text-align: center;
+       margin : 0;
+       padding:5px;
+       border: 2px solid black;
+       color:black;
+       background-color:white;
+    }
+    table {
+        border-collapse: collapse;
+        border-spacing: 0px;
+    }
+   p{
+        padding-left:3px;
+        padding-right:3px;
+        max-width: fit-content;
+        font-weight: bold;
+        color:black;
+        background-color:white;
+    }
+    .htd{
+        background-color:cyan;
+    }
+</style>
+<table><tr><td class="htd"></td> `;
+    for (let c = 0; c < this.columns; c++) { const hh = this.header('h', c); text += `\t${hh}`; html += `<td class="htd">${esc(hh)}</td>`; }
+    html += '</tr>';
+    for (let r = 0; r < this.rows; r++) {
+      const vh = this.header('v', r);
+      html += `<tr><td class="htd">${esc(vh)}</td>`;
+      text += `\n${vh}`;
+      for (let c = 0; c < this.columns; c++) { text += `\t${this.get(r, c)}`; html += `<td>${esc(this.get(r, c))}</td>`; }
+      html += '</tr>';
+    }
+    html += '</table>';
+    return { text, html };
+  }
+}
+
+/* ------------------------------------------------------------------ helpers */
+const clipboardText = (e) => (e.clipboardData?.getData('text/plain') ?? '').replace(/\r/g, '');
+
+let measureCtx;
+/** QFontMetrics::elidedText(..., Qt::ElideMiddle, width of "Alternative 10" / "Criteria 10") */
+function elide(text, kind) {
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  measureCtx.font = '12px "Segoe UI", Roboto, Arial, sans-serif';
+  const w = (s) => measureCtx.measureText(s).width;
+  const max = w(kind === 'alt' ? 'Alternative 10' : 'Criteria 10');
+  if (w(text) <= max) return text;
+  const chars = [...text];
+  for (let keep = chars.length - 1; keep > 0; keep--) {
+    const left = Math.ceil(keep / 2);
+    const cand = `${chars.slice(0, left).join('')}…${chars.slice(chars.length - (keep - left)).join('')}`;
+    if (w(cand) <= max) return cand;
+  }
+  return '…';
+}
+
+function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; }
+
+/* ------------------------------------------------------------------ app shell */
+const startEl = $('#start');
+const appEl = $('#app');
+const pageEl = $('#page');
+const titleEl = $('#title');
+const dim = $('#drawer-dim');
+const drawer = $('#drawer');
+let page = null;
+
+function loadMethod(method) {
+  titleEl.textContent = METHODS[method].title;
+  page?.destroy();
+  page = new MethodPage(method);
+}
+
+startEl.querySelectorAll('[data-method]').forEach((b) => b.addEventListener('click', () => {
+  startEl.hidden = true;
+  appEl.hidden = false;
+  loadMethod(b.dataset.method);
+}));
+
+function layoutDrawer() {
+  const w = Math.min(window.innerWidth, window.innerHeight) / 3 * 2 > 300 ? 300 : Math.min(window.innerWidth, window.innerHeight) / 3 * 2;
+  drawer.style.width = `${w}px`;
+  const ih = w * 0.2 > 100 ? 100 : w * 0.2 < 40 ? 40 : w * 0.2;
+  drawer.querySelectorAll('.drawer-item').forEach((it) => { it.style.height = `${ih}px`; it.style.fontSize = `${(w - ih) * 0.9 * 0.08}px`; });
+}
+$('#menu-btn').addEventListener('click', () => { layoutDrawer(); dim.hidden = false; });
+dim.addEventListener('click', (e) => { if (e.target === dim) dim.hidden = true; });
+drawer.querySelectorAll('.drawer-item').forEach((b) => b.addEventListener('click', () => { loadMethod(b.dataset.method); dim.hidden = true; }));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dim.hidden) dim.hidden = true; });
+addEventListener('resize', () => { if (!dim.hidden) layoutDrawer(); });
+
+/* ------------------------------------------------------------------ MSpinLabel */
+function spinLabel(text, min, max, value, onChange) {
+  const el = h(`<div class="spinlabel"><div class="mlabel">${esc(text)}</div>
+    <div class="spinbox"><button class="down" aria-label="Decrease ${esc(text)}" tabindex="-1"></button>
+    <input inputmode="numeric" aria-label="${esc(text)}"><button class="up" aria-label="Increase ${esc(text)}" tabindex="-1"></button></div></div>`);
+  const input = $('input', el), down = $('.down', el), up = $('.up', el);
+  let v = value;
+  const show = () => { input.value = String(v); down.disabled = v <= min; up.disabled = v >= max; };
+  const set = (nv, notify = true) => {
+    nv = Math.min(max, Math.max(min, Math.trunc(nv)));
+    if (Number.isNaN(nv)) { show(); return; }
+    const changed = nv !== v;
+    v = nv; show();
+    if (changed && notify) onChange(v);
   };
-}
-function exampleState(method) {
-  const ex = structuredClone(EXAMPLES[method]);
-  return { ...blankState(method), ...ex, singleFunction: !!ex.singleFunction, current: 0 };
-}
-
-let app = loadState();
-let lastResult = null;
-
-function loadState() {
-  let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* storage unavailable */ }
-  const fromHash = readHash();
-  const base = { method: 'electre1', data: {} };
-  const s = saved && saved.data ? saved : base;
-  for (const m of Object.keys(METHODS)) if (!s.data[m]) s.data[m] = exampleState(m);
-  if (fromHash) { s.method = fromHash.method; s.data[fromHash.method] = { ...exampleState(fromHash.method), ...fromHash.data, current: 0 }; }
-  if (!METHODS[s.method]) s.method = 'electre1';
-  return s;
-}
-let saveTimer;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(app)); } catch { /* ignore */ }
-  }, 250);
-}
-const S = () => app.data[app.method];
-const M = () => METHODS[app.method];
-const dmCount = () => (M().multiDM ? S().decisionMakers : 1);
-
-/** Make the tables array match the current dimensions, keeping existing values. */
-function normalizeTables() {
-  const s = S();
-  const D = dmCount();
-  const zero = Array(s.subgroups).fill('0').join(',');
-  s.tables = Array.from({ length: D }, (_, d) =>
-    Array.from({ length: s.alternatives }, (_, a) =>
-      Array.from({ length: s.criteria }, (_, c) => s.tables?.[d]?.[a]?.[c] ?? zero)));
-  if (s.current >= D) s.current = D - 1;
-  if (s.current < 0) s.current = 0;
-}
-
-// ---------------------------------------------------------------- share link
-function readHash() {
-  const m = location.hash.match(/^#s=(.+)$/);
-  if (!m) return null;
-  try {
-    const json = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
-    const obj = JSON.parse(json);
-    if (!METHODS[obj.method]) return null;
-    return obj;
-  } catch { return null; }
-}
-function shareLink() {
-  const { current, ...data } = S();
-  const json = JSON.stringify({ method: app.method, data });
-  const b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${location.origin}${location.pathname}#s=${b64}`;
-}
-
-// ---------------------------------------------------------------- UI helpers
-let toastTimer;
-function toast(msg) {
-  const t = $('toast');
-  t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
-}
-function setError(msg) { $('error').textContent = msg || ''; }
-async function copyText(text, done) {
-  try { await navigator.clipboard.writeText(text); toast(done); }
-  catch {
-    const ta = document.createElement('textarea');
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast(done); } catch { toast('Copy failed. Select and copy manually.'); }
-    ta.remove();
-  }
-}
-const clampInt = (v, lo, hi, fallback) => {
-  const n = parseInt(v, 10);
-  return Number.isNaN(n) ? fallback : Math.min(hi, Math.max(lo, n));
-};
-function el(tag, attrs = {}, children = []) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') e.className = v;
-    else if (k === 'text') e.textContent = v;
-    else e.setAttribute(k, v);
-  }
-  for (const c of children) e.append(c);
-  return e;
-}
-
-// ---------------------------------------------------------------- render
-function render() {
-  normalizeTables();
-  const s = S();
-  const m = M();
-  document.querySelectorAll('.methods button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.method === app.method)));
-  $('method-title').textContent = m.title;
-  $('method-blurb').textContent = m.blurb;
-  $('in-alternatives').value = s.alternatives;
-  $('in-criteria').value = s.criteria;
-  $('in-subgroups').value = s.subgroups;
-  $('in-dms').value = s.decisionMakers;
-  $('dm-field').hidden = !m.multiDM;
-  $('in-weights').value = s.weights;
-  $('pf-block').hidden = app.method !== 'promethee';
-  $('in-pf').value = s.preferenceFunctions;
-  $('pf-single').checked = s.singleFunction;
-  setError('');
-  renderMeta();
-  renderGrid();
-  hideResults();
-}
-
-function renderMeta() {
-  const s = S();
-  const m = M();
-  $('weights-label').textContent = m.weightsLabel;
-  $('weights-hint').textContent = m.weightsHint(s);
-  $('cell-rule').textContent = m.cellRule(s);
-  $('pf-hint').textContent = s.singleFunction
-    ? 'One function applied to every criterion.'
-    : `One function per criterion (${s.criteria}), separated by a double comma ",,". Pick from the list to append.`;
-  const D = dmCount();
-  $('dm-switch').hidden = D <= 1;
-  $('dm-label').textContent = `Decision maker ${s.current + 1} of ${D}`;
-  $('btn-prev').disabled = s.current <= 0;
-  $('btn-next').disabled = s.current >= D - 1;
-  $('matrix-title').textContent = D > 1 ? '' : 'Decision matrix';
-}
-
-function poleBars(container, text) {
-  const s = S();
-  container.replaceChildren();
-  const vals = String(text).split(',').map((t) => t.trim()).filter((t) => t !== '').map(Number);
-  const valid = vals.length > 0 && vals.length <= s.subgroups && vals.every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
-  if (!valid) return false;
-  const max = Math.max(...vals);
-  for (let i = 0; i < s.subgroups; i++) {
-    const v = i < vals.length ? vals[i] : max;
-    const bar = el('i', { class: i < vals.length ? '' : 'pad' });
-    bar.style.height = `${Math.max(v * 100, 6)}%`;
-    container.append(bar);
-  }
-  return true;
-}
-
-function renderGrid() {
-  const s = S();
-  const grid = $('grid');
-  const d = s.current;
-  const thead = el('thead');
-  const hr = el('tr');
-  hr.append(el('th', { class: 'corner', scope: 'col', text: 'Alternative \\ Criteria' }));
-  for (let c = 0; c < s.criteria; c++) {
-    const inp = el('input', { class: 'head', 'aria-label': `Name of criterion ${c + 1}`, 'data-kind': 'crit', 'data-c': c, placeholder: `Criteria ${c + 1}` });
-    inp.value = s.criteriaNames[c] || '';
-    hr.append(el('th', { scope: 'col' }, [inp]));
-  }
-  thead.append(hr);
-  const tbody = el('tbody');
-  for (let a = 0; a < s.alternatives; a++) {
-    const tr = el('tr');
-    const hin = el('input', { class: 'head', 'aria-label': `Name of alternative ${a + 1}`, 'data-kind': 'alt', 'data-a': a, placeholder: `Alternative ${a + 1}` });
-    hin.value = s.alternativeNames[a] || '';
-    tr.append(el('th', { scope: 'row' }, [hin]));
-    for (let c = 0; c < s.criteria; c++) {
-      const inp = el('input', { 'data-a': a, 'data-c': c, 'aria-label': `Alternative ${a + 1}, criteria ${c + 1}`, spellcheck: 'false', autocomplete: 'off' });
-      inp.value = s.tables[d][a][c];
-      const poles = el('span', { class: 'poles', 'aria-hidden': 'true' });
-      const td = el('td', { class: 'cell' }, [inp, poles]);
-      if (!poleBars(poles, inp.value)) td.classList.add('invalid');
-      tr.append(td);
-    }
-    tbody.append(tr);
-  }
-  // Size cells to the number of sub-group values
-  const w = Math.min(Math.max(s.subgroups * 46, 92), 340);
-  grid.style.setProperty('--cell-w', `${w}px`);
-  grid.replaceChildren(thead, tbody);
-  grid.querySelectorAll('.cell input').forEach((i) => { i.style.minWidth = `${w}px`; });
-  grid.querySelectorAll('thead input.head').forEach((i) => { i.style.minWidth = `${w}px`; });
-}
-
-function hideResults() {
-  lastResult = null;
-  $('results').hidden = true;
-}
-
-function showResults(result) {
-  lastResult = result;
-  const ladder = $('ladder');
-  ladder.replaceChildren();
-  const scores = result.ranking.map((r) => r.score);
-  const lo = Math.min(0, ...scores);
-  const hi = Math.max(0, ...scores);
-  const span = hi - lo || 1;
-  const zeroPos = ((0 - lo) / span) * 100;
-  for (const r of result.ranking) {
-    const bar = el('div', { class: 'bar', 'aria-hidden': 'true' });
-    const fill = el('span');
-    const pos = ((r.score - lo) / span) * 100;
-    fill.style.left = `${Math.min(pos, zeroPos)}%`;
-    fill.style.width = `${Math.max(Math.abs(pos - zeroPos), 0.5)}%`;
-    bar.append(fill);
-    if (lo < 0) { const z = el('i', { class: 'zero' }); z.style.left = `${zeroPos}%`; bar.append(z); }
-    ladder.append(el('li', { class: r.rank === 1 ? 'first' : '' }, [
-      el('span', { class: 'rank', text: String(r.rank) }),
-      el('span', { class: 'name', text: r.name, title: r.name }),
-      bar,
-      el('span', { class: 'score', text: r.score.toFixed(4) }),
-    ]));
-  }
-  $('score-note').textContent = `${result.scoreLabel}, highest first.`;
-
-  const fig = $('graph-figure');
-  if (result.edges && result.ranking.length <= 30) {
-    fig.hidden = false;
-    renderGraph($('graph'), result.ranking, result.edges);
-  } else {
-    fig.hidden = true;
-  }
-  $('steps').open = false;
-  $('steps-body').replaceChildren();
-  $('results').hidden = false;
-  $('results').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-}
-
-// ---------------------------------------------------------------- actions
-function calculate() {
-  setError('');
-  document.querySelectorAll('.cell.flag').forEach((c) => c.classList.remove('flag'));
-  const s = S();
-  try {
-    const result = M().run({ ...s, decisionMakers: dmCount(), steps: true });
-    showResults(result);
-  } catch (e) {
-    hideResults();
-    setError(e.message || String(e));
-    if (e.cell) {
-      if (s.current !== e.cell.dm) { s.current = e.cell.dm; renderMeta(); renderGrid(); }
-      const inp = document.querySelector(`.cell input[data-a="${e.cell.alternative}"][data-c="${e.cell.criteria}"]`);
-      if (inp) { inp.parentElement.classList.add('flag'); inp.focus(); inp.select(); }
-    }
-    if (!(e && e.name === 'InputError')) console.error(e);
-  }
-}
-
-function setSize(key, value) {
-  const s = S();
-  const limits = { alternatives: [2, 60], criteria: [1, 40], subgroups: [1, 20], decisionMakers: [1, 20] };
-  const [lo, hi] = limits[key];
-  const v = clampInt(value, lo, hi, s[key]);
-  if (v === s[key]) return;
-  s[key] = v;
-  normalizeTables();
-  renderMeta();
-  renderGrid();
-  hideResults();
-  save();
-}
-
-function pasteGrid(startA, startC, text) {
-  const s = S();
-  const rows = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map((r) => r.split('\t'));
-  let changed = 0;
-  rows.forEach((cols, r) => cols.forEach((val, c) => {
-    const a = startA + r;
-    const cc = startC + c;
-    if (a < s.alternatives && cc < s.criteria) { s.tables[s.current][a][cc] = val.trim(); changed++; }
-  }));
-  renderGrid();
-  hideResults();
-  save();
-  toast(`Pasted ${changed} cell${changed === 1 ? '' : 's'}.`);
-}
-
-function pasteHeaders(kind, start, text) {
-  const s = S();
-  const rows = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map((r) => r.split('\t'));
-  const list = kind === 'crit' ? (rows.length > 1 && rows[0].length === 1 ? rows.map((r) => r[0]) : rows[0]) : rows.map((r) => r[0]);
-  const target = kind === 'crit' ? s.criteriaNames : s.alternativeNames;
-  const limit = kind === 'crit' ? s.criteria : s.alternatives;
-  list.forEach((v, i) => { if (start + i < limit) target[start + i] = v.trim(); });
-  renderGrid();
-  save();
-}
-
-function tableAsTsv() {
-  const s = S();
-  const crit = Array.from({ length: s.criteria }, (_, c) => s.criteriaNames[c] || `Criteria ${c + 1}`);
-  const lines = [['', ...crit].join('\t')];
-  for (let a = 0; a < s.alternatives; a++) lines.push([s.alternativeNames[a] || `Alternative ${a + 1}`, ...s.tables[s.current][a]].join('\t'));
-  return lines.join('\n');
-}
-
-// ---------------------------------------------------------------- events
-function bind() {
-  document.querySelectorAll('.methods button').forEach((b) => b.addEventListener('click', () => {
-    if (app.method === b.dataset.method) return;
-    app.method = b.dataset.method;
-    save();
-    render();
-  }));
-
-  for (const [id, key] of [['in-alternatives', 'alternatives'], ['in-criteria', 'criteria'], ['in-subgroups', 'subgroups'], ['in-dms', 'decisionMakers']]) {
-    $(id).addEventListener('change', (e) => { setSize(key, e.target.value); e.target.value = S()[key]; });
-  }
-
-  const weights = $('in-weights');
-  weights.addEventListener('input', () => { S().weights = weights.value; hideResults(); save(); });
-  weights.addEventListener('paste', (e) => {
-    const t = e.clipboardData?.getData('text') || '';
-    if (/[\t\n]/.test(t.trim())) {
+  const repeat = (btn, step) => {
+    let t1, t2;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); };
+    btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      weights.value = t.trim().split(/[\t\r\n]+/).map((x) => x.trim()).filter(Boolean).join(', ');
-      weights.dispatchEvent(new Event('input'));
-    }
+      set(v + step);
+      t1 = setTimeout(() => { t2 = setInterval(() => set(v + step), 100); }, 300);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btn.addEventListener(ev, stop));
+  };
+  repeat(down, -1);
+  repeat(up, 1);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); set(v + 1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); set(v - 1); }
+    else if (e.key === 'Enter') { set(parseInt(input.value, 10)); input.select(); }
   });
+  input.addEventListener('input', () => { input.value = input.value.replace(/[^\d]/g, ''); });
+  input.addEventListener('blur', () => set(parseInt(input.value, 10)));
+  show();
+  return { el, get value() { return v; }, set value(nv) { set(nv); }, setSilently(nv) { set(nv, false); } };
+}
 
-  const pf = $('in-pf');
-  pf.addEventListener('input', () => { S().preferenceFunctions = pf.value; hideResults(); save(); });
-  pf.addEventListener('paste', (e) => {
-    const t = e.clipboardData?.getData('text') || '';
-    if (/[\t\n]/.test(t.trim())) {
+/* ------------------------------------------------------------------ Method page */
+class MethodPage {
+  constructor(method) {
+    this.method = method;
+    this.cfg = METHODS[method];
+    this.model = new TableModel();
+    this.output = '';
+    this.hasSteps = false;
+    this.stepsHtml = null;
+    this.lastRun = null;
+    this.maximized = false;
+    this.build();
+  }
+
+  destroy() { this.closeOverlays(); pageEl.replaceChildren(); }
+
+  build() {
+    const cfg = this.cfg;
+    const el = h(`<div class="page-inner" style="display:contents">
+      <div class="scroll">
+        <div class="col input">
+          <div class="row spins"></div>
+          <div class="line"></div>
+          <div class="mlabel cyan">Weights</div>
+          <div class="ta-wrap"><textarea class="mtextarea weights" rows="1" spellcheck="false" aria-label="Weights"></textarea></div>
+          ${cfg.pf ? `<div class="row">
+              <div class="mlabel cyan">Criteria wise preference function</div>
+              <div class="mcombo"><button aria-haspopup="listbox"></button></div>
+              <label class="mcheck mcheckbox"><input type="checkbox" class="multi" checked><span class="box"></span>Multiple P.F.</label>
+            </div>
+            <div class="ta-wrap"><textarea class="mtextarea pf" rows="1" spellcheck="false" aria-label="Preference functions"></textarea></div>` : ''}
+          <div class="table-slot"></div>
+        </div>
+        <div class="col output">
+          <div class="line"></div>
+          <div class="mlabel cyan">Solution</div>
+          <div class="ta-wrap"><textarea class="mtextarea out" rows="1" readonly aria-label="Solution"></textarea></div>
+        </div>
+      </div>
+      <footer class="footer"><div class="footer-row">
+        <button class="mbutton" data-a="example"><span>See example</span></button>
+        <button class="mbutton" data-a="calc"><span>Calculate</span></button>
+        <button class="mbutton" data-a="clear"><span>Clear</span></button>
+        <button class="mbutton" data-a="steps"><span>Show Steps</span></button>
+        <button class="mbutton" data-a="plot"><span>Plot Graph</span></button>
+        <label class="mcheck result-only"><input type="checkbox" class="ro" checked><span class="box"></span>Result Only</label>
+      </div></footer>
+      <div class="toast" role="status" aria-live="polite"></div>
+    </div>`);
+    pageEl.replaceChildren(...el.childNodes);
+    this.root = pageEl;
+    this.toastEl = $('.toast', pageEl);
+
+    // spin boxes
+    const spins = $('.spins', pageEl);
+    this.alt = spinLabel('Alternatives', 0, 500, 0, (v) => { this.model.setRows(v); this.renderTable(); });
+    this.crit = spinLabel('Criteria', 0, 500, 0, (v) => { this.model.setColumns(v); this.renderTable(); });
+    this.sub = spinLabel('Sub Group', 1, 500, 1, () => this.renderTable());
+    spins.append(this.alt.el, this.crit.el, this.sub.el);
+    if (cfg.multiDM) {
+      this.dm = spinLabel('Decision Maker', 1, 500, 1, (v) => { this.model.setListCount(v); this.renderTable(); });
+      spins.append(this.dm.el);
+    }
+
+    // weights
+    this.weights = $('.weights', pageEl);
+    this.weights.addEventListener('input', () => autoGrow(this.weights));
+    this.weights.addEventListener('paste', (e) => {
+      const t = clipboardText(e);
+      let r = '';
+      if (t.includes('\t')) r = t.replaceAll('\t', ' , ');
+      else if (t.includes('\n')) r = t.replaceAll('\n', ' , ');
+      if (r) { e.preventDefault(); this.weights.value = r; autoGrow(this.weights); }
+    });
+
+    // preference functions
+    if (cfg.pf) {
+      this.pf = $('.pf', pageEl);
+      this.multi = $('.multi', pageEl);
+      this.comboIndex = 0;
+      const combo = $('.mcombo', pageEl);
+      const comboBtn = $('button', combo);
+      comboBtn.textContent = PF_LABELS[0];
+      comboBtn.addEventListener('click', () => this.openCombo(combo, comboBtn));
+      this.multi.addEventListener('change', () => {
+        if (!this.multi.checked && this.pf.value !== '') { this.pf.value = PF_FUNCTIONS[this.comboIndex]; autoGrow(this.pf); }
+      });
+      this.pf.addEventListener('input', () => autoGrow(this.pf));
+      this.pf.addEventListener('paste', (e) => {
+        const t = clipboardText(e);
+        let r = '';
+        if (t.includes('\t')) r = t.replaceAll('\t', ' ,, ');
+        else if (t.includes('\n')) r = t.replaceAll('\n', ' ,, ');
+        if (r) { e.preventDefault(); this.pf.value = r; autoGrow(this.pf); }
+      });
+    }
+
+    this.out = $('.out', pageEl);
+    this.ro = $('.ro', pageEl);
+    this.btn = Object.fromEntries([...pageEl.querySelectorAll('.footer [data-a]')].map((b) => [b.dataset.a, b]));
+    this.ro.addEventListener('change', () => this.syncButtons());
+    this.btn.example.addEventListener('click', () => this.example());
+    this.btn.calc.addEventListener('click', () => this.calculate());
+    this.btn.clear.addEventListener('click', () => this.clear());
+    this.btn.steps.addEventListener('click', () => this.showSteps());
+    this.btn.plot.addEventListener('click', () => this.plot());
+    this.syncButtons();
+    this.renderTable();
+    autoGrow(this.weights);
+    autoGrow(this.out);
+    if (this.pf) autoGrow(this.pf);
+  }
+
+  syncButtons() {
+    this.btn.steps.disabled = this.ro.checked;
+    if (this.cfg.pf) this.btn.clear.disabled = !!this.stepsView;
+  }
+
+  toast(text, duration = 3000) {
+    const t = this.toastEl;
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => t.classList.remove('show'), Math.max(duration, 600) - 300);
+  }
+
+  openCombo(combo, btn) {
+    if ($('.mcombo-list', combo)) return;
+    const list = h(`<ul class="mcombo-list" role="listbox">${PF_LABELS.map((l, i) => `<li role="option" data-i="${i}" class="${i === this.comboIndex ? 'current' : ''}">${esc(l)}</li>`).join('')}</ul>`);
+    combo.append(list);
+    const close = () => { list.remove(); removeEventListener('pointerdown', outside, true); };
+    const outside = (e) => { if (!list.contains(e.target)) close(); };
+    setTimeout(() => addEventListener('pointerdown', outside, true));
+    list.addEventListener('click', (e) => {
+      const li = e.target.closest('li');
+      if (!li) return;
+      const i = Number(li.dataset.i);
+      this.comboIndex = i;
+      btn.textContent = PF_LABELS[i];
+      const fn = PF_FUNCTIONS[i];
+      if (!this.multi.checked) this.pf.value = fn;
+      else this.pf.value = this.pf.value === '' ? fn : `${this.pf.value} ,, ${fn}`;
+      autoGrow(this.pf);
+      close();
+    });
+  }
+
+  /* ---------------- table (Table.qml) */
+  cellWidth() {
+    const s = this.sub.value;
+    let w = s <= 2 ? 100 : s * 50;
+    if (w > 500) w = 500;
+    return w;
+  }
+
+  renderTable() {
+    const m = this.model;
+    const cfg = this.cfg;
+    const host = this.maximized ? this.maxHost : $('.table-slot', pageEl);
+    const head = h('<div class="table-head"></div>');
+    head.append(h(`<div class="mlabel cyan">${esc(cfg.tableLabel)}</div>`));
+    if (cfg.multiDM) {
+      const prev = h('<button class="mbtn">Prev</button>');
+      const next = h('<button class="mbtn">Next</button>');
+      prev.disabled = !(m.current > 0);
+      next.disabled = !(m.current < this.dm.value - 1);
+      prev.addEventListener('click', () => { m.current--; this.renderTable(); });
+      next.addEventListener('click', () => { m.current++; this.renderTable(); });
+      head.append(prev, h(`<div class="mlabel cyan">Table ${m.current + 1}</div>`), next);
+    }
+    const table = h('<div class="table"></div>');
+    table.append(head);
+    if (m.rows > 0 && m.columns > 0) {
+      const cw = this.cellWidth();
+      const scroll = h('<div class="grid-scroll"></div>');
+      const grid = h('<div class="grid"></div>');
+      grid.style.gridTemplateColumns = `130px repeat(${m.columns}, ${cw}px)`;
+      const corner = h(`<div class="c h corner">
+        <button class="img-btn" data-a="max" title="${this.maximized ? 'Minimize' : 'Maximize'}"><img src="icons/${this.maximized ? 'minimize' : 'maximize'}.svg" alt=""></button>
+        <button class="img-btn" data-a="copy" title="Copy table"><img src="icons/copyAll.svg" alt=""></button></div>`);
+      grid.append(corner);
+      for (let c = 0; c < m.columns; c++) {
+        const cell = h(`<div class="c h top"><input data-k="h" data-i="${c}" spellcheck="false" aria-label="Criteria name ${c + 1}"></div>`);
+        cell.firstChild.value = m.header('h', c);
+        grid.append(cell);
+      }
+      const frag = document.createDocumentFragment();
+      for (let r = 0; r < m.rows; r++) {
+        const vh = h(`<div class="c h left"><input data-k="v" data-i="${r}" spellcheck="false" aria-label="Alternative name ${r + 1}"></div>`);
+        vh.firstChild.value = m.header('v', r);
+        frag.append(vh);
+        for (let c = 0; c < m.columns; c++) {
+          const cell = h(`<div class="c"><input data-r="${r}" data-c="${c}" spellcheck="false" autocomplete="off"></div>`);
+          cell.firstChild.value = m.get(r, c);
+          frag.append(cell);
+        }
+      }
+      grid.append(frag);
+      scroll.append(grid);
+      table.append(scroll);
+      this.bindGrid(grid, corner);
+    }
+    host.replaceChildren(table);
+  }
+
+  bindGrid(grid, corner) {
+    const m = this.model;
+    corner.querySelector('[data-a=max]').addEventListener('click', () => this.toggleMax());
+    corner.querySelector('[data-a=copy]').addEventListener('click', async () => {
+      const { text, html } = m.copyText();
+      try {
+        if (window.ClipboardItem && navigator.clipboard?.write) {
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+        } else await navigator.clipboard.writeText(text);
+      } catch { try { await navigator.clipboard.writeText(text); } catch { /* clipboard unavailable */ } }
+    });
+    const focusCell = (r, c) => {
+      const i = grid.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+      if (i) { i.focus(); }
+    };
+    let shiftPaste = false;
+    grid.addEventListener('focusin', (e) => {
+      const t = e.target;
+      if (t.tagName !== 'INPUT') return;
+      const n = t.value.length;
+      requestAnimationFrame(() => { try { t.setSelectionRange(n, n); } catch { /* ignore */ } });
+    });
+    grid.addEventListener('focusout', (e) => {
+      const t = e.target;
+      if (t.dataset.r !== undefined) t.parentElement.classList.remove('err');
+      else if (t.dataset.k && t.value === '') { m.setHeader(t.dataset.k, Number(t.dataset.i), 'null'); t.value = m.header(t.dataset.k, Number(t.dataset.i)); }
+      try { t.setSelectionRange(0, 0); } catch { /* ignore */ }
+    });
+    grid.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.dataset.r !== undefined) m.set(Number(t.dataset.r), Number(t.dataset.c), t.value);
+      else if (t.dataset.k) m.setHeader(t.dataset.k, Number(t.dataset.i), t.value);
+    });
+    grid.addEventListener('keydown', (e) => {
+      const t = e.target;
+      if (e.key.toLowerCase() === 'v' && (e.ctrlKey || e.metaKey)) { shiftPaste = e.shiftKey; return; }
+      if (t.dataset.r !== undefined) {
+        let r = Number(t.dataset.r), c = Number(t.dataset.c);
+        if (e.key === 'Tab' && !e.shiftKey) { c++; if (c === m.columns) { c = 0; r++; if (r === m.rows) r = 0; } }
+        else if (e.key === 'Tab' && e.shiftKey) { c--; if (c < 0) { c = m.columns - 1; r--; if (r < 0) r = m.rows - 1; } }
+        else if (e.key === 'ArrowUp') { r--; if (r < 0) r = m.rows - 1; }
+        else if (e.key === 'ArrowDown') { r++; if (r === m.rows) r = 0; }
+        else return;
+        e.preventDefault();
+        focusCell(r, c);
+      } else if (t.dataset.k && e.key === 'Tab') {
+        const k = t.dataset.k;
+        const count = k === 'h' ? m.columns : m.rows;
+        let i = Number(t.dataset.i) + (e.shiftKey ? -1 : 1);
+        if (i >= count) i = 0;
+        if (i < 0) i = count - 1;
+        e.preventDefault();
+        grid.querySelector(`input[data-k="${k}"][data-i="${i}"]`)?.focus();
+      }
+    });
+    grid.addEventListener('paste', (e) => {
+      const t = e.target;
+      const data = clipboardText(e);
+      const hasRows = data.includes('\n');
+      const hasCols = data.includes('\t');
+      const inverted = shiftPaste;
+      shiftPaste = false;
+      if (!hasRows && !hasCols) return; // normal single value paste
       e.preventDefault();
-      pf.value = t.trim().split(/[\t\r\n]+/).map((x) => x.trim()).filter(Boolean).join(' ,, ');
-      pf.dispatchEvent(new Event('input'));
-    }
-  });
-  const sel = $('pf-select');
-  sel.append(el('option', { value: '', text: 'Insert a function…' }));
-  PREFERENCE_FUNCTIONS.forEach((f, i) => sel.append(el('option', { value: String(i), text: `${f.label} — ${f.description}` })));
-  sel.addEventListener('change', () => {
-    if (sel.value === '') return;
-    const fn = PREFERENCE_FUNCTIONS[+sel.value].example;
-    const s = S();
-    if (s.singleFunction || !pf.value.trim()) pf.value = fn;
-    else pf.value = `${pf.value.trim()} ,, ${fn}`;
-    sel.value = '';
-    pf.dispatchEvent(new Event('input'));
-  });
-  $('pf-single').addEventListener('change', (e) => {
-    const s = S();
-    s.singleFunction = e.target.checked;
-    if (s.singleFunction && s.preferenceFunctions.includes(',,')) {
-      s.preferenceFunctions = s.preferenceFunctions.split(',,')[0].trim();
-      pf.value = s.preferenceFunctions;
-    }
-    renderMeta();
-    hideResults();
-    save();
-  });
+      const rowsOf = () => data.trim().split('\n');
+      if (t.dataset.r !== undefined) {
+        const row = Number(t.dataset.r), column = Number(t.dataset.c);
+        const put = (r, c, v) => (inverted ? m.set(c, r, v) : m.set(r, c, v));
+        if (!inverted) {
+          if (hasCols && hasRows) rowsOf().forEach((rw, r) => rw.trim().split('\t').forEach((v, c) => put(r + row, c + column, v)));
+          else if (hasCols) data.trim().split('\t').forEach((v, c) => put(row, c + column, v));
+          else rowsOf().forEach((v, r) => put(r + row, column, v));
+        } else {
+          // pasteDataFronClipboard(row, column, true)
+          if (hasCols && hasRows) rowsOf().forEach((rw, r) => rw.trim().split('\t').forEach((v, c) => m.set(c + column, r + row, v)));
+          else if (hasCols) data.trim().split('\t').forEach((v, c) => m.set(c + column, row, v));
+          else rowsOf().forEach((v, r) => m.set(column, r + row, v));
+        }
+      } else if (t.dataset.k) {
+        const o = t.dataset.k, index = Number(t.dataset.i);
+        if (hasCols && hasRows) {
+          const rows = rowsOf();
+          if (o === 'h') rows[0].trim().split('\t').forEach((v, c) => m.setHeader('h', c + index, v));
+          else rows.forEach((rw, r) => m.setHeader('v', r + index, rw.trim().split('\t')[0]));
+        } else if (hasCols) data.trim().split('\t').forEach((v, c) => m.setHeader(o, c + index, v));
+        else rowsOf().forEach((v, r) => m.setHeader(o, r + index, v));
+      }
+      const active = { r: t.dataset.r, c: t.dataset.c, k: t.dataset.k, i: t.dataset.i };
+      this.renderTable();
+      const sel = active.k ? `input[data-k="${active.k}"][data-i="${active.i}"]` : `input[data-r="${active.r}"][data-c="${active.c}"]`;
+      this.currentGrid()?.querySelector(sel)?.focus();
+    });
+  }
 
-  const grid = $('grid');
-  grid.addEventListener('input', (e) => {
-    const t = e.target;
-    const s = S();
-    if (t.classList.contains('head')) {
-      if (t.dataset.kind === 'crit') s.criteriaNames[+t.dataset.c] = t.value;
-      else s.alternativeNames[+t.dataset.a] = t.value;
-    } else if (t.dataset.a !== undefined) {
-      s.tables[s.current][+t.dataset.a][+t.dataset.c] = t.value;
-      const td = t.parentElement;
-      td.classList.remove('flag');
-      td.classList.toggle('invalid', !poleBars(td.querySelector('.poles'), t.value));
-    }
-    hideResults();
-    save();
-  });
-  grid.addEventListener('paste', (e) => {
-    const t = e.target;
-    const text = e.clipboardData?.getData('text') || '';
-    if (!/[\t\n]/.test(text.replace(/\n+$/, ''))) return; // single value: let the browser paste normally
-    e.preventDefault();
-    if (t.classList.contains('head')) pasteHeaders(t.dataset.kind, +(t.dataset.kind === 'crit' ? t.dataset.c : t.dataset.a), text);
-    else if (t.dataset.a !== undefined) pasteGrid(+t.dataset.a, +t.dataset.c, text);
-  });
-  grid.addEventListener('keydown', (e) => {
-    const t = e.target;
-    if (t.tagName !== 'INPUT' || t.classList.contains('head')) return;
-    const a = +t.dataset.a;
-    const c = +t.dataset.c;
-    let na = a;
-    let nc = c;
-    if (e.key === 'Enter' || e.key === 'ArrowDown') na = e.shiftKey && e.key === 'Enter' ? a - 1 : a + 1;
-    else if (e.key === 'ArrowUp') na = a - 1;
-    else return;
-    const next = grid.querySelector(`.cell input[data-a="${na}"][data-c="${nc}"]`);
-    if (next) { e.preventDefault(); next.focus(); next.select(); }
-  });
+  currentGrid() { return (this.maximized ? this.maxHost : $('.table-slot', pageEl))?.querySelector('.grid'); }
 
-  $('btn-prev').addEventListener('click', () => { S().current--; renderMeta(); renderGrid(); save(); });
-  $('btn-next').addEventListener('click', () => { S().current++; renderMeta(); renderGrid(); save(); });
-  $('btn-calc').addEventListener('click', calculate);
-  $('btn-example').addEventListener('click', () => { app.data[app.method] = exampleState(app.method); save(); render(); toast('Example loaded.'); });
-  $('btn-reset').addEventListener('click', () => {
-    if (!confirmReset()) return;
-    app.data[app.method] = blankState(app.method); save(); render(); toast('Reset.');
-  });
-  $('btn-copy').addEventListener('click', () => copyText(tableAsTsv(), 'Table copied. Paste it into Excel or Sheets.'));
-  $('btn-share').addEventListener('click', () => {
-    const link = shareLink();
-    copyText(link, link.length > 8000 ? 'Link copied (long: large tables make long links).' : 'Share link copied.');
-  });
-  $('btn-copy-rank').addEventListener('click', () => {
-    if (!lastResult) return;
-    const text = ['Rank\tAlternative\t' + lastResult.scoreLabel, ...lastResult.ranking.map((r) => `${r.rank}\t${r.name}\t${r.score}`)].join('\n');
-    copyText(text, 'Ranking copied.');
-  });
-  $('steps').addEventListener('toggle', () => {
-    if ($('steps').open && lastResult && !$('steps-body').childElementCount) $('steps-body').append(stepsToHtml(lastResult.steps));
-  });
-  $('btn-download-steps').addEventListener('click', () => {
-    if (!lastResult) return;
-    const html = stepsDocument(M().title, lastResult.steps);
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    const a = el('a', { href: url, download: `${app.method}-steps.html` });
+  toggleMax() {
+    if (this.maximized) {
+      this.maximized = false;
+      this.maxEl?.remove();
+      this.maxEl = null;
+      removeEventListener('keydown', this.maxKey);
+      removeEventListener('pointerdown', this.maxOutside, true);
+      this.renderTable();
+      return;
+    }
+    this.maximized = true;
+    $('.table-slot', pageEl).replaceChildren();
+    const box = pageEl.getBoundingClientRect();
+    this.maxEl = h('<div class="table-max"></div>');
+    Object.assign(this.maxEl.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    this.maxHost = this.maxEl;
+    document.body.append(this.maxEl);
+    this.maxKey = (e) => { if (e.key === 'Escape') this.toggleMax(); };
+    this.maxOutside = (e) => { if (this.maxEl && !this.maxEl.contains(e.target)) this.toggleMax(); };
+    addEventListener('keydown', this.maxKey);
+    setTimeout(() => addEventListener('pointerdown', this.maxOutside, true));
+    this.renderTable();
+  }
+
+  highlight(cell) {
+    const m = this.model;
+    if (cell.dm !== undefined && cell.dm !== m.current && this.cfg.multiDM) { m.current = cell.dm; this.renderTable(); }
+    const i = this.currentGrid()?.querySelector(`input[data-r="${cell.row}"][data-c="${cell.column}"]`);
+    if (i) {
+      i.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      i.focus();
+      i.parentElement.classList.add('err');
+    }
+  }
+
+  /* ---------------- footer actions */
+  example() {
+    document.activeElement?.blur?.();
+    const ex = EXAMPLES[this.method];
+    this.weights.value = ex.weights;
+    autoGrow(this.weights);
+    if (this.cfg.pf) { this.multi.checked = true; this.pf.value = ex.preferenceFunctions; autoGrow(this.pf); }
+    this.alt.setSilently(ex.alternatives); this.model.setRows(ex.alternatives);
+    this.crit.setSilently(ex.criteria); this.model.setColumns(ex.criteria);
+    if (this.cfg.multiDM) { this.dm.setSilently(ex.decisionMakers); this.model.setListCount(ex.decisionMakers); }
+    this.sub.setSilently(ex.subgroups);
+    this.model.data = ex.tables.map((t) => t.map((r) => [...r]));
+    this.model.listCount = this.model.data.length;
+    if (this.model.current > this.model.listCount - 1) this.model.current = 0;
+    this.renderTable();
+  }
+
+  params() {
+    const m = this.model;
+    return {
+      alternatives: this.alt.value, criteria: this.crit.value, subgroups: this.sub.value,
+      decisionMakers: this.cfg.multiDM ? this.dm.value : 1,
+      weights: this.weights.value, tables: m.data, vHeaders: m.headers('v'), hHeaders: m.headers('h'),
+      resultOnly: this.ro.checked, singlePf: this.cfg.pf ? !this.multi.checked : false, pfText: this.cfg.pf ? this.pf.value : '', elide,
+    };
+  }
+
+  calculate() {
+    document.activeElement?.blur?.();
+    this.hasSteps = false;
+    this.stepsHtml = null;
+    this.lastRun = null;
+    let r;
+    try {
+      r = this.cfg.run(this.params());
+    } catch (e) {
+      this.out.value = '';
+      autoGrow(this.out);
+      this.toast(e.message, 4000);
+      if (e.cell) this.highlight(e.cell);
+      if (!e.cell && e.name !== 'MethodError') console.error(e);
+      return;
+    }
+    this.out.value = r.result;
+    autoGrow(this.out);
+    if (r.result) this.lastRun = r;
+    if (r.steps) { this.hasSteps = true; this.stepsHtml = r.steps; }
+  }
+
+  clear() {
+    document.activeElement?.blur?.();
+    this.out.value = '';
+    this.alt.setSilently(0); this.model.setRows(0);
+    this.crit.setSilently(0); this.model.setColumns(0);
+    this.sub.setSilently(1);
+    if (this.cfg.multiDM) { this.model.current = 0; this.dm.setSilently(1); this.model.setListCount(1); }
+    this.weights.value = '';
+    if (this.cfg.pf) this.pf.value = '';
+    this.hasSteps = false;
+    this.stepsHtml = null;
+    this.lastRun = null;
+    [this.weights, this.out, this.pf].forEach((t) => t && autoGrow(t));
+    this.renderTable();
+  }
+
+  showSteps() {
+    if (this.stepsView) return;
+    if (!this.hasSteps) { this.toast('No data found,try after calculate.', 3000); return; }
+    const scroll = $('.scroll', pageEl);
+    const v = h(`<div class="steps-view"><iframe title="Calculation steps" sandbox="allow-same-origin"></iframe>
+      <div class="btns"><button class="mbutton" data-a="back"><span>Back</span></button><button class="mbutton" data-a="save"><span>Save</span></button></div></div>`);
+    v.style.bottom = `${pageEl.clientHeight - scroll.offsetTop - scroll.clientHeight}px`;
+    v.style.top = `${scroll.offsetTop}px`;
+    $('iframe', v).srcdoc = this.stepsHtml;
+    $('[data-a=back]', v).addEventListener('click', () => { v.remove(); this.stepsView = null; this.syncButtons(); });
+    $('[data-a=save]', v).addEventListener('click', () => this.saveSteps());
+    pageEl.append(v);
+    this.stepsView = v;
+    this.syncButtons();
+  }
+
+  async saveSteps() {
+    const blob = new Blob([this.stepsHtml], { type: 'text/html' });
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: 'steps.html', types: [{ description: 'HTML', accept: { 'text/html': ['.html', '.HTML'] } }] });
+        const w = await handle.createWritable();
+        await w.write(blob);
+        await w.close();
+        return;
+      } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = h(`<a href="${url}" download="steps.html"></a>`);
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-  document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); calculate(); }
-  });
-}
+  }
 
-function confirmReset() {
-  const s = S();
-  const hasData = s.tables.some((t) => t.some((r) => r.some((v) => v && v !== '0')));
-  return !hasData || window.confirm('Clear all data for this method? This cannot be undone.');
-}
+  plot() {
+    if (this.cfg.chart) {
+      const r = this.lastRun;
+      if (this.out.value !== '' && r && r.ranks.length > 1) this.openChart(r);
+      else this.toast('No data found,try after calculate.', 3000);
+      return;
+    }
+    const r = this.lastRun;
+    if (!r || !r.order.length) { this.toast('No data found,try after calculate.', 4000); return; }
+    if (this.alt.value > 100) { this.toast("Can't plot,too much alternatives.", 4000); return; }
+    plotGraph(r.order, this.model.headers('v'));
+  }
 
-bind();
-render();
-if (location.hash.startsWith('#s=')) {
-  history.replaceState(null, '', location.pathname);
-  toast('Shared data loaded.');
+  openChart(r) {
+    this.closeChart();
+    const pop = h('<div class="chart-popup"><div class="chart-scroll"><div class="chart-host"></div></div><button class="mbutton back"><span>Back</span></button></div>');
+    pageEl.append(pop);
+    const scroll = $('.chart-scroll', pop);
+    scroll.style.left = '9px';
+    scroll.style.top = '9px';
+    renderChart($('.chart-host', pop), r.scores, r.ranks, this.model.headers('v'), pageEl.clientHeight);
+    scroll.style.maxWidth = `${pageEl.clientWidth - 18}px`;
+    $('.back', pop).addEventListener('click', () => this.closeChart());
+    this.chartKey = (e) => { if (e.key === 'Escape') this.closeChart(); };
+    this.chartOutside = (e) => { if (!pageEl.contains(e.target)) this.closeChart(); };
+    addEventListener('keydown', this.chartKey);
+    setTimeout(() => addEventListener('pointerdown', this.chartOutside, true));
+    this.chart = pop;
+  }
+
+  closeChart() {
+    if (!this.chart) return;
+    this.chart.remove();
+    this.chart = null;
+    removeEventListener('keydown', this.chartKey);
+    removeEventListener('pointerdown', this.chartOutside, true);
+  }
+
+  closeOverlays() {
+    this.closeChart();
+    if (this.maximized) this.toggleMax();
+    clearTimeout(this.toastTimer);
+  }
 }

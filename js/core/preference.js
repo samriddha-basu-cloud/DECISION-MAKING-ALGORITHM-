@@ -7,7 +7,7 @@
 //   UCP(max)      usual
 // The last argument is "max" (benefit criterion) or "min" (cost criterion).
 
-import { fuzzyEqual, parseNumber, inUnitRange } from './util.js';
+import { fuzzyEqual, toDouble as parseNumber, inUnitRange } from './qt.js';
 
 export const PREFERENCE_FUNCTIONS = [
   { label: 'LP(u,v,max)', example: 'LP(0.02,0.1,max)', description: 'Linear preference' },

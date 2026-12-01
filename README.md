@@ -1,78 +1,51 @@
-# Decision Making Algorithms (web)
+# DMA — Decision Making Algorithms (web)
 
-Rank alternatives with **m-polar fuzzy ELECTRE-I**, **m-polar fuzzy TOPSIS** and **m-polar fuzzy PROMETHEE**, directly in the browser.
+Web version of the **DMA** desktop application (Qt Quick, Windows): **M-polar fuzzy ELECTRE-1**, **M-polar fuzzy TOPSIS** and **M-polar fuzzy PROMETHEE**.
 
-This is a web port of the original Windows desktop application (Qt/QML, `DMA.exe`). The algorithms were rewritten in plain JavaScript from the original C++ and checked against a compiled build of it: rankings and scores match on the shipped examples and on 300 randomly generated problems.
+The interface replicates the desktop app screen for screen — the *Select Method* start screen, the side panel, the spin boxes, weights, the editable decision-matrix table (Prev/Next per decision maker, maximize, copy), the *Solution* box, the footer (*See example*, *Calculate*, *Clear*, *Show Steps*, *Plot Graph*, *Result Only*), the steps view with *Back*/*Save*, the TOPSIS bar chart and the ELECTRE-1 / PROMETHEE force-directed graph window.
 
-Everything runs client-side — there is no server and no data leaves the browser.
+The C++ calculations were ported to JavaScript and checked against a compiled build of the original source: the ranking text **and the calculation-steps HTML are byte-for-byte identical** on the shipped examples and on hundreds of random problems.
 
-## Features
+Everything runs in the browser. There is no server and no data leaves the page.
 
-- All three methods, with the same inputs as the desktop app: alternatives, criteria, sub-groups (m), decision makers, weights and (for PROMETHEE) preference functions
-- Editable decision matrix with renameable alternatives and criteria; each cell shows its m-polar values as small bars
-- Paste a block straight from Excel / Google Sheets into the grid, the headers, the weights or the preference-function box
-- One table per decision maker (TOPSIS, PROMETHEE)
-- Ranking with score bars, and an outranking graph for ELECTRE-I and PROMETHEE
-- Full calculation steps, viewable in the page or downloadable as an HTML file
-- Built-in worked examples for each method
-- Work auto-saves in the browser; **Copy share link** puts the whole problem into a URL you can send to someone
+## Usage notes (same as the desktop app)
 
-## Input format
+| Method | Cell values | Weights |
+| --- | --- | --- |
+| ELECTRE-1 | exactly *Sub Group* comma-separated numbers | one per criterion, in [0, 1] |
+| TOPSIS | up to *Sub Group* values in [0, 1]; missing values take the cell's largest value | one per **decision maker** |
+| PROMETHEE | exactly *Sub Group* values in [0, 1] | one per criterion |
 
-| Method | Cell values | Weights | Extra |
-| --- | --- | --- | --- |
-| ELECTRE-I | exactly *m* comma-separated numbers | one per criterion, in [0, 1] | — |
-| TOPSIS | up to *m* values in [0, 1]; missing values take the cell's largest value | one per **decision maker**, in [0, 1] | multiple decision-maker tables |
-| PROMETHEE | exactly *m* values in [0, 1] | one per criterion, in [0, 1] | preference function(s) |
+PROMETHEE preference functions — pick from the list to insert, or type them: `LP(u,v,max)`, `CLP(q,max)`, `CCP(σ,max)`, `QCP(k,max)`, `LCP(l,m,max)`, `UCP(max)` (use `min` for cost criteria). With *Multiple P.F.* checked, give one function per criterion separated by `,,`.
 
-PROMETHEE preference functions (last argument `max` = benefit criterion, `min` = cost criterion), parameters in [0, 1]:
-
-| Function | Meaning |
-| --- | --- |
-| `LP(u,v,max)` | linear preference |
-| `CLP(q,max)` | V-shape (linear up to q) |
-| `CCP(σ,max)` | Gaussian |
-| `QCP(k,max)` | quasi (step at k) |
-| `LCP(l,m,max)` | level |
-| `UCP(max)` | usual |
-
-Use one function for all criteria, or one per criterion separated by a double comma, e.g.
-`LP(0.02,0.1,max) ,, CLP(0.1,max) ,, UCP(min)`.
+Keyboard and clipboard behave like the desktop table: Tab / Shift+Tab and ↑ / ↓ move between cells; Ctrl+V pastes a block copied from Excel starting at the current cell (Ctrl+Shift+V pastes it transposed); pasting a column or row into *Weights* converts it to a comma-separated list.
 
 ## Run locally
 
-No build step. Serve the folder with any static server:
+No build step:
 
 ```bash
-npm start            # or: python3 -m http.server 3000
+npm start          # or: python3 -m http.server 3000
+npm test           # regression tests against the desktop app's output
 ```
 
-Then open http://localhost:3000.
+## Deploy
 
-```bash
-npm test             # algorithm regression tests (Node 18+)
-```
+Hosted on Vercel as a static site (framework preset *Other*, no build command). Every push to `main` redeploys.
 
-## Deploy on Vercel
-
-1. Import this repository at https://vercel.com/new.
-2. Leave the framework preset as **Other**, with no build command and the root directory as the output.
-3. Deploy. Every push to `main` redeploys automatically.
-
-## Project layout
+## Layout
 
 ```
-index.html            app shell
-css/styles.css        styles
-fonts/                self-hosted Schibsted Grotesk (SIL OFL)
-js/app.js             UI and state
-js/ui/                outranking graph, step rendering
-js/core/              the algorithms (no DOM dependencies)
-tests/                regression tests against the desktop app's results
-desktop/SourceCode/   original Qt/C++ source, for reference
+index.html, css/, fonts/ (Roboto), icons/   the interface
+js/app.js                                  page logic (port of the QML files)
+js/core/                                   the algorithms + steps writer (port of the C++)
+js/ui/chart.js, js/ui/fdg.js               TOPSIS bar chart, graph window (port of FDGLayout)
+tests/                                     tests + steps HTML captured from the desktop build
+desktop/SourceCode/                        original Qt/C++ source, for reference
 ```
 
 ## Differences from the desktop app
 
-- PROMETHEE's aggregation step averages the decision-maker tables. The desktop code always divided by 2, so results are identical for two decision makers (as in the shipped example) and correct for any other number.
-- The graph is drawn from each method's actual outranking relations (ELECTRE-I: the M matrix; PROMETHEE: pairwise preference) with nodes placed in rank order.
+- PROMETHEE averages the decision-maker tables; the desktop code always divided by 2. Results are identical for 2 decision makers (as in the example).
+- When a cell in another decision maker's table is invalid, the page switches to that table before highlighting the cell.
+- A few inputs crash the desktop app or make it print uninitialised memory in the steps (e.g. TOPSIS with more sub-groups than decision makers, or PROMETHEE with more criteria than alternatives). The web version keeps going and prints those cells as empty / `0.000`.
