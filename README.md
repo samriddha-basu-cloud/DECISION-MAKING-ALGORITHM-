@@ -1,51 +1,67 @@
 # DMA — Decision Making Algorithms (web)
 
-Web version of the **DMA** desktop application (Qt Quick, Windows): **M-polar fuzzy ELECTRE-1**, **M-polar fuzzy TOPSIS** and **M-polar fuzzy PROMETHEE**.
+Web version of the **DMA** desktop application: **M-polar fuzzy ELECTRE-1**, **M-polar fuzzy TOPSIS** and **M-polar fuzzy PROMETHEE**, with user accounts and an admin analytics console.
 
-The interface replicates the desktop app screen for screen — the *Select Method* start screen, the side panel, the spin boxes, weights, the editable decision-matrix table (Prev/Next per decision maker, maximize, copy), the *Solution* box, the footer (*See example*, *Calculate*, *Clear*, *Show Steps*, *Plot Graph*, *Result Only*), the steps view with *Back*/*Save*, the TOPSIS bar chart and the ELECTRE-1 / PROMETHEE force-directed graph window.
+- The calculator replicates the desktop app screen for screen. The C++ calculations were ported to JavaScript and checked against a compiled build of the original source: ranking text and calculation-steps HTML are byte-for-byte identical.
+- Users sign up (name, institute, email, password) and sign in before using the calculators.
+- **`/admin`** shows the user database, usage analytics and every run's inputs and results.
 
-The C++ calculations were ported to JavaScript and checked against a compiled build of the original source: the ranking text **and the calculation-steps HTML are byte-for-byte identical** on the shipped examples and on hundreds of random problems.
+## Features
 
-Everything runs in the browser. There is no server and no data leaves the page.
+**Calculator**
+- All three methods with the original inputs, table (Prev/Next per decision maker, maximize, copy), steps view (Back / Print / Save), TOPSIS bar chart and ELECTRE-1 / PROMETHEE graph window
+- Live checks under Weights and Preference functions (count, range, sum), *Equal weights* button
+- Import a table from CSV, download a table as CSV, copy or download the ranking as CSV
+- Save a whole problem to a file and open it again; History of your last 40 runs on any device
+- Autosave: unfinished work is restored after a reload or crash; CLEAR can be undone
+- Calculations run in a background worker (page never freezes; Calculate turns into Cancel); very large tables are virtualised
+- Works offline after sign-in (activity syncs later); clear messages for every error; app errors are reported to the admin
+- Keyboard: Ctrl+Enter calculate, Ctrl+S save, Ctrl+O open, Tab/arrows/Enter move between cells, Ctrl+V paste from Excel, Ctrl+Shift+V paste transposed
 
-## Usage notes (same as the desktop app)
+**Accounts**
+- Sign up with full name, institute, email and password; every field is validated in the browser and again on the server, with inline alerts
+- Password strength meter, show/hide, confirm, "keep me signed in"
+- Edit profile, change password; passwords stored with scrypt; brute-force protection (rate limits)
 
-| Method | Cell values | Weights |
-| --- | --- | --- |
-| ELECTRE-1 | exactly *Sub Group* comma-separated numbers | one per criterion, in [0, 1] |
-| TOPSIS | up to *Sub Group* values in [0, 1]; missing values take the cell's largest value | one per **decision maker** |
-| PROMETHEE | exactly *Sub Group* values in [0, 1] | one per criterion |
+**Admin (`/admin`)**
+- Overview: users, active users, calculations, success rate, app errors, institutes; daily calculations, active users and sign-ups; method usage; top institutes; usage by hour; typical problem sizes; most active users; latest activity
+- Users: search, filter, sort, CSV export; per-user profile, usage and activity; edit details, reset password (temporary password), disable/enable, delete
+- Activity: filter by event, method, outcome, user, date and text; open any run to see its inputs (tables included), result or error; download a run as a problem file; CSV export with or without inputs
 
-PROMETHEE preference functions — pick from the list to insert, or type them: `LP(u,v,max)`, `CLP(q,max)`, `CCP(σ,max)`, `QCP(k,max)`, `LCP(l,m,max)`, `UCP(max)` (use `min` for cost criteria). With *Multiple P.F.* checked, give one function per criterion separated by `,,`.
+The admin password is fixed in code as a **salted scrypt hash** only (the repository is public). Set `ADMIN_PASSWORD` in Vercel to override it.
 
-Keyboard and clipboard behave like the desktop table: Tab / Shift+Tab and ↑ / ↓ move between cells; Ctrl+V pastes a block copied from Excel starting at the current cell (Ctrl+Shift+V pastes it transposed); pasting a column or row into *Weights* converts it to a comma-separated list.
+## Setup on Vercel
+
+1. Storage → **Create Database → Neon (Postgres)** → connect it to this project (adds `DATABASE_URL`).
+2. Environment variable `AUTH_SECRET` (random string) signs sessions.
+3. Deploy. Tables are created automatically on first use.
 
 ## Run locally
 
-No build step:
-
 ```bash
-npm start          # or: python3 -m http.server 3000
-npm test           # regression tests against the desktop app's output
+npm install
+DATABASE_URL=postgres://user:pass@localhost:5432/dma AUTH_SECRET=dev npm run dev   # http://localhost:3000
+npm test
 ```
-
-## Deploy
-
-Hosted on Vercel as a static site (framework preset *Other*, no build command). Every push to `main` redeploys.
 
 ## Layout
 
 ```
-index.html, css/, fonts/ (Roboto), icons/   the interface
-js/app.js                                  page logic (port of the QML files)
-js/core/                                   the algorithms + steps writer (port of the C++)
-js/ui/chart.js, js/ui/fdg.js               TOPSIS bar chart, graph window (port of FDGLayout)
-tests/                                     tests + steps HTML captured from the desktop build
-desktop/SourceCode/                        original Qt/C++ source, for reference
+index.html, css/, fonts/, icons/   app interface
+js/app.js                          shell: sign-in gate, toolbar, history, shortcuts, error handling
+js/ui/page.js                      a method window (port of the QML pages + new features)
+js/ui/auth.js                      sign in / sign up / profile / password dialogs
+js/core/                           algorithms and steps writer (port of the C++)
+js/services/                       API client, session, analytics queue, safe storage
+js/shared/validate.js              field validation shared by browser and server
+api/                               Vercel functions: auth, track, admin
+lib/                               database, security, HTTP helpers
+admin/                             admin console
+desktop/SourceCode/                original Qt/C++ source, for reference
 ```
 
 ## Differences from the desktop app
 
-- PROMETHEE averages the decision-maker tables; the desktop code always divided by 2. Results are identical for 2 decision makers (as in the example).
+- PROMETHEE averages the decision-maker tables; the desktop code always divided by 2 (identical for 2 decision makers).
 - When a cell in another decision maker's table is invalid, the page switches to that table before highlighting the cell.
-- A few inputs crash the desktop app or make it print uninitialised memory in the steps (e.g. TOPSIS with more sub-groups than decision makers, or PROMETHEE with more criteria than alternatives). The web version keeps going and prints those cells as empty / `0.000`.
+- Inputs that crash the desktop app or make it print uninitialised memory keep working here.
